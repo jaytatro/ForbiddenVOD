@@ -2898,18 +2898,21 @@ index 000000000..1252bf463
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
-index 5993b786e..ae1d0b4b3 100644
+index 5993b786e..3b0efcf68 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
-@@ -81,6 +81,7 @@ import androidx.compose.ui.focus.FocusRequester
+@@ -79,8 +79,10 @@ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.focus.FocusDirection
+ import androidx.compose.ui.focus.FocusRequester
  import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.focus.focusProperties
  import androidx.compose.ui.focus.onFocusChanged
  import androidx.compose.ui.graphics.Brush
 +import com.nuvio.tv.ui.components.fvSmoothBackground
  import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.graphics.SolidColor
  import androidx.compose.ui.graphics.graphicsLayer
-@@ -222,6 +223,7 @@ fun ProfileSelectionScreen(
+@@ -222,6 +224,7 @@ fun ProfileSelectionScreen(
      val isCreating by viewModel.isCreating.collectAsState()
      val isSaving by viewModel.isSaving.collectAsState()
      val isCopyingSettings by viewModel.isCopyingSettings.collectAsState()
@@ -2917,7 +2920,7 @@ index 5993b786e..ae1d0b4b3 100644
      val profilePinEnabled by viewModel.profilePinEnabled.collectAsState()
      val isPinOperationInProgress by viewModel.isPinOperationInProgress.collectAsState()
      val avatarImageUrlsById = remember(avatarCatalog, profiles) {
-@@ -553,13 +555,14 @@ fun ProfileSelectionScreen(
+@@ -553,13 +556,14 @@ fun ProfileSelectionScreen(
                  avatarCatalog = avatarCatalog,
                  isCreating = isCreating,
                  onDismiss = { if (!isCreating) showCreateProfile = false },
@@ -2934,7 +2937,7 @@ index 5993b786e..ae1d0b4b3 100644
                      ) { result ->
                          when (result) {
                              is CreateProfileResult.Created -> {
-@@ -598,7 +601,9 @@ fun ProfileSelectionScreen(
+@@ -598,7 +602,9 @@ fun ProfileSelectionScreen(
                  onSaveProfile = { updated ->
                      viewModel.updateProfile(updated)
                      profileToEdit = null
@@ -2945,7 +2948,7 @@ index 5993b786e..ae1d0b4b3 100644
              )
          }
  
-@@ -667,7 +672,8 @@ fun ProfileSelectionScreen(
+@@ -667,7 +673,8 @@ fun ProfileSelectionScreen(
                      Text(stringResource(R.string.profile_edit_label))
                  }
  
@@ -2955,7 +2958,7 @@ index 5993b786e..ae1d0b4b3 100644
                      Button(
                          onClick = {
                              longPressedProfile = null
-@@ -862,29 +868,11 @@ private fun ProfileSelectionBackground(
+@@ -862,29 +869,11 @@ private fun ProfileSelectionBackground(
                  modifier = Modifier.fillMaxSize()
              )
              null -> {
@@ -2987,7 +2990,7 @@ index 5993b786e..ae1d0b4b3 100644
                  )
              }
          }
-@@ -1411,12 +1399,14 @@ private fun CreateProfileOverlay(
+@@ -1411,12 +1400,14 @@ private fun CreateProfileOverlay(
          colorHex: String,
          avatarId: String?,
          copyFromProfileId: Int?,
@@ -3003,7 +3006,7 @@ index 5993b786e..ae1d0b4b3 100644
      var selectedColorHex by remember { mutableStateOf("#1E88E5") }
      var selectedAvatarId by remember { mutableStateOf<String?>(null) }
      var focusedAvatarName by remember { mutableStateOf<String?>(null) }
-@@ -1495,8 +1485,9 @@ private fun CreateProfileOverlay(
+@@ -1495,8 +1486,9 @@ private fun CreateProfileOverlay(
                                  profileName,
                                  selectedColorHex,
                                  selectedAvatarId,
@@ -3015,7 +3018,7 @@ index 5993b786e..ae1d0b4b3 100644
                              )
                          }
                      )
-@@ -1549,21 +1540,22 @@ private fun CreateProfileOverlay(
+@@ -1549,21 +1541,22 @@ private fun CreateProfileOverlay(
                          focusRequester = nameFocusRequester
                      )
  
@@ -3049,7 +3052,7 @@ index 5993b786e..ae1d0b4b3 100644
  
                  }
  
-@@ -1737,7 +1729,9 @@ private fun EditProfileOverlay(
+@@ -1737,7 +1730,9 @@ private fun EditProfileOverlay(
      isSaving: Boolean,
      avatarUrlResolver: (String?) -> String?,
      onDismiss: () -> Unit,
@@ -3060,7 +3063,7 @@ index 5993b786e..ae1d0b4b3 100644
  ) {
      BackHandler(onBack = onDismiss)
  
-@@ -1892,6 +1886,24 @@ private fun EditProfileOverlay(
+@@ -1892,6 +1887,24 @@ private fun EditProfileOverlay(
                          focusRequester = nameFocusRequester
                      )
  
@@ -3085,7 +3088,101 @@ index 5993b786e..ae1d0b4b3 100644
                      OverlayButton(
                          text = stringResource(R.string.profile_cancel),
                          isPrimary = true,
-@@ -2309,10 +2321,11 @@ private fun ProfilePinOverlay(
+@@ -2081,7 +2094,9 @@ private fun ProfilePinOverlay(
+     val resolvedErrorMessage = if (isSingleEntryMode) errorMessage else internalErrorMessage ?: errorMessage
+     val isErrorState = !resolvedErrorMessage.isNullOrEmpty()
+     val mismatchMessage = stringResource(R.string.profile_pin_overlay_mismatch)
+-    val shouldUseCompactLayout = keyboardState.isVisible
++    // Forbidden Vid: PINs are typed on an on-screen number pad, never the system keyboard.
++    val shouldUseCompactLayout = true
++    val firstKeyFocus = remember(state) { FocusRequester() }
+     val headerFontSize by animateFloatAsState(
+         targetValue = if (shouldUseCompactLayout) 28f else 42f,
+         animationSpec = tween(NuvioMotion.tokens.durations.fast),
+@@ -2122,11 +2137,7 @@ private fun ProfilePinOverlay(
+         animationSpec = tween(NuvioMotion.tokens.durations.fast),
+         label = "pinBackHintGap"
+     )
+-    val contentBottomPadding = if (keyboardState.isVisible) {
+-        with(density) { keyboardState.bottomPx.toDp() } + 28.dp
+-    } else {
+-        28.dp
+-    }
++    val contentBottomPadding = 28.dp
+ 
+     // The hidden PIN field is the overlay's only focusable, so focus always returns to it. It does
+     // not open the keyboard on focus (that reopened it right after Back closed it, so Back could
+@@ -2143,8 +2154,8 @@ private fun ProfilePinOverlay(
+ 
+     LaunchedEffect(state) {
+         repeat(2) { withFrameNanos { } }
+-        runCatching { focusRequester.requestFocus() }
+-        keyboardController?.show()
++        keyboardController?.hide()
++        runCatching { firstKeyFocus.requestFocus() }
+     }
+ 
+     LaunchedEffect(errorMessage) {
+@@ -2185,12 +2196,6 @@ private fun ProfilePinOverlay(
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
+-            .pointerInput(Unit) {
+-                detectTapGestures {
+-                    runCatching { focusRequester.requestFocus() }
+-                    keyboardController?.show()
+-                }
+-            }
+             .onPreviewKeyEvent { event ->
+                 val native = event.nativeKeyEvent
+                 if (native.action != AndroidKeyEvent.ACTION_DOWN) {
+@@ -2203,14 +2208,6 @@ private fun ProfilePinOverlay(
+                         true
+                     }
+ 
+-                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+-                    AndroidKeyEvent.KEYCODE_ENTER,
+-                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
+-                        runCatching { focusRequester.requestFocus() }
+-                        keyboardController?.show()
+-                        true
+-                    }
+-
+                     AndroidKeyEvent.KEYCODE_DEL,
+                     AndroidKeyEvent.KEYCODE_CLEAR -> {
+                         if (!isWorking && pin.isNotEmpty()) {
+@@ -2261,14 +2258,18 @@ private fun ProfilePinOverlay(
+             NuvioTheme.colors.TextSecondary
+         }
+ 
+-        Column(
++        Row(
+             modifier = Modifier
+                 .fillMaxSize()
+                 .padding(horizontal = ProfileSelectionSpacing.ScreenPaddingHorizontal),
+-            verticalArrangement = if (shouldUseCompactLayout) Arrangement.Top else Arrangement.Center,
++            verticalAlignment = Alignment.CenterVertically,
++            horizontalArrangement = Arrangement.spacedBy(56.dp, Alignment.CenterHorizontally)
++        ) {
++        Column(
++            modifier = Modifier.weight(1f, fill = false),
++            verticalArrangement = Arrangement.Center,
+             horizontalAlignment = Alignment.CenterHorizontally
+         ) {
+-            Spacer(modifier = Modifier.height(topPadding))
+ 
+             Spacer(modifier = Modifier.height(headingGap))
+ 
+@@ -2287,7 +2288,7 @@ private fun ProfilePinOverlay(
+                 value = pin,
+                 isWorking = isWorking,
+                 isErrorState = isErrorState,
+-                isInputFocused = isInputFocused,
++                isInputFocused = true,
+                 cursorAlpha = cursorAlpha,
+                 compactMode = shouldUseCompactLayout,
+                 modifier = Modifier.graphicsLayer {
+@@ -2309,10 +2310,11 @@ private fun ProfilePinOverlay(
                  lineHeight = 24.sp
              )
  
@@ -3101,7 +3198,7 @@ index 5993b786e..ae1d0b4b3 100644
              ) {
                  Spacer(modifier = Modifier.height(10.dp))
                  Text(
-@@ -2328,12 +2341,7 @@ private fun ProfilePinOverlay(
+@@ -2328,14 +2330,35 @@ private fun ProfilePinOverlay(
  
              Spacer(modifier = Modifier.height(backHintGap))
  
@@ -3113,9 +3210,49 @@ index 5993b786e..ae1d0b4b3 100644
 -            )
 +            // Forbidden Vid: no "Press back to cancel" line.
  
-             Spacer(modifier = Modifier.height(contentBottomPadding))
+-            Spacer(modifier = Modifier.height(contentBottomPadding))
++        }
++
++        PinNumberPad(
++            enabled = !isWorking,
++            firstKeyFocus = firstKeyFocus,
++            onDigit = { digit ->
++                if (!isWorking && pin.length < ProfilePinLength) {
++                    pin += digit
++                    if (!errorMessage.isNullOrEmpty()) onClearError()
++                    if (!isSingleEntryMode) internalErrorMessage = null
++                }
++            },
++            onDelete = {
++                if (!isWorking && pin.isNotEmpty()) {
++                    pin = pin.dropLast(1)
++                    if (!errorMessage.isNullOrEmpty()) onClearError()
++                    if (!isSingleEntryMode) internalErrorMessage = null
++                }
++            },
++            onClear = {
++                if (!isWorking) {
++                    pin = ""
++                    if (!errorMessage.isNullOrEmpty()) onClearError()
++                    if (!isSingleEntryMode) internalErrorMessage = null
++                }
++            }
++        )
          }
-@@ -2645,3 +2653,7 @@ private fun OverlayButton(
+ 
+         val pinFieldLabel = stringResource(R.string.profile_pin_enter)
+@@ -2354,9 +2377,7 @@ private fun ProfilePinOverlay(
+                 .graphicsLayer { alpha = 0f }
+                 .semantics { contentDescription = pinFieldLabel }
+                 .focusRequester(focusRequester)
+-                .onFocusChanged { state ->
+-                    isInputFocused = state.isFocused
+-                },
++                .focusProperties { canFocus = false },
+             singleLine = true,
+             textStyle = TextStyle(color = Color.Transparent),
+             keyboardOptions = KeyboardOptions(
+@@ -2645,3 +2666,61 @@ private fun OverlayButton(
          )
      }
  }
@@ -3123,6 +3260,60 @@ index 5993b786e..ae1d0b4b3 100644
 +/** Forbidden Vid: Off → Ages 0–4 → 4–6 → 6–9 → Tweens → Off. */
 +private fun nextKidsTier(current: com.nuvio.tv.core.kids.KidsTier?): com.nuvio.tv.core.kids.KidsTier? =
 +    if (current == null) com.nuvio.tv.core.kids.KidsTier.entries.first() else current.next()
++
++/** Forbidden Vid: on-screen number keys for profile PINs (1-9, Clear, 0, Delete). */
++@Composable
++private fun PinNumberPad(
++    enabled: Boolean,
++    firstKeyFocus: FocusRequester,
++    onDigit: (Char) -> Unit,
++    onDelete: () -> Unit,
++    onClear: () -> Unit
++) {
++    val rows = listOf(
++        listOf("1", "2", "3"),
++        listOf("4", "5", "6"),
++        listOf("7", "8", "9"),
++        listOf("Clear", "0", "Delete")
++    )
++    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
++        rows.forEach { row ->
++            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                row.forEach { key ->
++                    Button(
++                        onClick = {
++                            when (key) {
++                                "Clear" -> onClear()
++                                "Delete" -> onDelete()
++                                else -> onDigit(key[0])
++                            }
++                        },
++                        enabled = enabled,
++                        modifier = Modifier
++                            .size(width = 84.dp, height = 58.dp)
++                            .then(if (key == "1") Modifier.focusRequester(firstKeyFocus) else Modifier),
++                        colors = ButtonDefaults.colors(
++                            containerColor = NuvioTheme.colors.BackgroundCard,
++                            contentColor = NuvioTheme.colors.TextPrimary,
++                            focusedContainerColor = NuvioTheme.colors.Secondary,
++                            focusedContentColor = NuvioTheme.colors.OnSecondary
++                        ),
++                        shape = ButtonDefaults.shape(RoundedCornerShape(14.dp)),
++                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
++                    ) {
++                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
++                            Text(
++                                text = key,
++                                fontSize = if (key.length > 1) 16.sp else 24.sp,
++                                fontWeight = FontWeight.SemiBold
++                            )
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionViewModel.kt
 index ebee289f3..9b1d20744 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionViewModel.kt
