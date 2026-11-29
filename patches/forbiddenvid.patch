@@ -2897,6 +2897,55 @@ index 000000000..1252bf463
 +        )
 +    }
 +}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
+index 41188dc9c..feb765393 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
+@@ -879,7 +879,13 @@ internal fun PlayerRuntimeController.initializePlayer(
+             val isBluetoothAudioOutput = currentAudioOutputRoute?.isBluetooth == true ||
+                 AudioOutputRouteDetector.isBluetoothMediaOutput(context)
+             // Force-optical must never win over Bluetooth: AC3/DTS AudioTrack to A2DP fails hard.
+-            val isForcePassthroughActive = !isBluetoothAudioOutput &&
++            // Forbidden Vid: always decode audio to plain PCM in the app. Sending Dolby/DTS straight
++            // through ("passthrough") is silent on TVs and boxes that claim support they don't have.
++            val fvSafePcm = true
++            val fvStereoOnly = runCatching {
++                AudioCapabilities.getCapabilities(context, androidx.media3.common.AudioAttributes.DEFAULT, null).maxChannelCount <= 2
++            }.getOrDefault(true)
++            val isForcePassthroughActive = !fvSafePcm && !isBluetoothAudioOutput &&
+                 playerSettings.forceOpticalPassthrough &&
+                 playerSettings.decoderPriority != 0
+             // Prefer FFmpeg/extension audio decoder on BT so multi-channel TrueHD/DTS always
+@@ -887,14 +893,15 @@ internal fun PlayerRuntimeController.initializePlayer(
+             val effectiveDecoderPriority = if (
+                 hasTriedAudioPcmFallback ||
+                 isForcePassthroughActive ||
+-                isBluetoothAudioOutput
++                isBluetoothAudioOutput ||
++                fvSafePcm
+             ) {
+                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+             } else {
+                 playerSettings.decoderPriority
+             }
+             // A2DP is stereo; force a clean 2.0 downmix so surround content is audible and balanced.
+-            val bluetoothStereoDownmix = isBluetoothAudioOutput
++            val bluetoothStereoDownmix = isBluetoothAudioOutput || (fvSafePcm && fvStereoOnly)
+             val effectiveDownmixEnabled = playerSettings.effectiveDownmixEnabled || bluetoothStereoDownmix
+             val effectiveAudioOutputChannels = if (bluetoothStereoDownmix) {
+                 com.nuvio.tv.data.local.AudioOutputChannels.CHANNELS_2_0
+@@ -936,9 +943,9 @@ internal fun PlayerRuntimeController.initializePlayer(
+                 downmixNormalizationEnabled = !playerSettings.maintainOriginalAudioOnDownmix,
+                 downmixLfeLevel = playerSettings.downmixLfeLevel.level,
+                 forceOpticalPassthrough = isForcePassthroughActive,
+-                bluetoothForcePcm = isBluetoothAudioOutput,
++                bluetoothForcePcm = isBluetoothAudioOutput || fvSafePcm,
+                 playbackSpeedProvider = { _uiState.value.playbackSpeed },
+-                initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput,
++                initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput || fvSafePcm,
+                 preferSoftwareAudioOnly = isBluetoothAudioOutput,
+                 mapDv7ToHevc = mapDv7ToHevcEnabled,
+                 onPlaybackSpeedAwareAudioSinkCreated = { playbackSpeedAwareAudioSink = it },
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
 index 5993b786e..3b0efcf68 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
