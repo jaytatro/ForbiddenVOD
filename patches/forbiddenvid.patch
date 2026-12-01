@@ -287,7 +287,7 @@ index 52b648362..728bc191a 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-index 349a4f389..964512fad 100644
+index 349a4f389..a6ad3f054 100644
 --- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
 +++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
 @@ -51,6 +51,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
@@ -507,7 +507,7 @@ index 349a4f389..964512fad 100644
 +                            add(DrawerItem(route = Screen.Series.route, label = strNavSeries, icon = androidx.compose.material.icons.Icons.Default.Tv))
 +                            // Forbidden Vid: kids profiles also get their own Library.
 +                            if (kidsActive) {
-+                                add(DrawerItem(route = Screen.Library.route, label = strNavLibrary, icon = androidx.compose.material.icons.Icons.Default.VideoLibrary))
++                                add(DrawerItem(route = Screen.Library.route, label = strNavLibrary, iconRes = R.raw.sidebar_library))
 +                            }
 +                            if (showSettingsInSidebar) {
 +                                add(DrawerItem(route = Screen.Settings.route, label = strNavSettings, iconRes = R.raw.sidebar_settings))
