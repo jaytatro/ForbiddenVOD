@@ -287,7 +287,7 @@ index 52b648362..728bc191a 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-index 349a4f389..bd06b4644 100644
+index 349a4f389..964512fad 100644
 --- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
 +++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
 @@ -51,6 +51,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
@@ -316,17 +316,20 @@ index 349a4f389..bd06b4644 100644
  import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.combine
  import kotlinx.coroutines.flow.map
-@@ -298,6 +303,9 @@ open class MainActivity : ComponentActivity() {
+@@ -298,6 +303,12 @@ open class MainActivity : ComponentActivity() {
      @Inject
      lateinit var profileManager: ProfileManager
  
++    @Inject
++    lateinit var kidsProfileStore: com.nuvio.tv.core.kids.KidsProfileStore
++
 +    @Inject
 +    lateinit var profileLockStateDataStore: com.nuvio.tv.data.local.ProfileLockStateDataStore
 +
      @Inject
      lateinit var authManager: AuthManager
  
-@@ -449,14 +457,28 @@ open class MainActivity : ComponentActivity() {
+@@ -449,14 +460,28 @@ open class MainActivity : ComponentActivity() {
                  profiles.firstOrNull { it.id == activeProfileId }
              }
              var profilePinStates by remember { mutableStateOf<Map<Int, Boolean>>(emptyMap()) }
@@ -359,7 +362,7 @@ index 349a4f389..bd06b4644 100644
                  }
              }
  
-@@ -465,7 +487,39 @@ open class MainActivity : ComponentActivity() {
+@@ -465,7 +490,39 @@ open class MainActivity : ComponentActivity() {
              }
  
              var profileSwitchedManually by remember { mutableStateOf(false) }
@@ -400,7 +403,7 @@ index 349a4f389..bd06b4644 100644
                  hasEverSelectedProfile && !activeProfileHasPin &&
                  !hasSelectedProfileThisSession && !profileSwitchedManually
              if (shouldAutoSelectProfile && !splashTriggered) {
-@@ -745,9 +799,8 @@ open class MainActivity : ComponentActivity() {
+@@ -745,9 +802,8 @@ open class MainActivity : ComponentActivity() {
                      if (!surfaceContentReady) {
                          // Still loading auth state; nothing to show yet.
                      } else if (
@@ -412,7 +415,7 @@ index 349a4f389..bd06b4644 100644
                      ) {
                          startupDestination = StartupDestination.Setup
                          AuthQrSignInScreen(
-@@ -793,7 +846,11 @@ open class MainActivity : ComponentActivity() {
+@@ -793,7 +849,11 @@ open class MainActivity : ComponentActivity() {
                      val shouldShowProfileSelection =
                          !hasSelectedProfileThisSession && (profiles.size > 1 || activeProfileHasPin)
  
@@ -425,7 +428,7 @@ index 349a4f389..bd06b4644 100644
                          startupDestination = if (splashTriggered) StartupDestination.Loading else StartupDestination.ProfileSelection
                          ProfileSelectionScreen(
                              onProfileClicked = {
-@@ -823,16 +880,15 @@ open class MainActivity : ComponentActivity() {
+@@ -823,16 +883,15 @@ open class MainActivity : ComponentActivity() {
                          )
                      } else {
  
@@ -446,7 +449,7 @@ index 349a4f389..bd06b4644 100644
                      val pendingDeepLink by pendingDeepLinkUrl.collectAsState()
  
                      LaunchedEffect(pendingDeepLink) {
-@@ -1055,6 +1111,8 @@ open class MainActivity : ComponentActivity() {
+@@ -1055,6 +1114,8 @@ open class MainActivity : ComponentActivity() {
                              add(Screen.Search.route)
                              add(Screen.Library.route)
                              add(Screen.Settings.route)
@@ -455,7 +458,7 @@ index 349a4f389..bd06b4644 100644
                              if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                  add(Screen.Discover.route)
                              }
-@@ -1062,56 +1120,28 @@ open class MainActivity : ComponentActivity() {
+@@ -1062,56 +1123,36 @@ open class MainActivity : ComponentActivity() {
                      }
  
                      val strNavHome = stringResource(R.string.nav_home)
@@ -466,6 +469,8 @@ index 349a4f389..bd06b4644 100644
 +                    val strNavSeries = stringResource(R.string.fv_nav_tv_series)
                      val strNavSettings = stringResource(R.string.nav_settings)
 +                    val showSettingsInSidebar = activeProfileId == 1
++                    val kidsActive by kidsProfileStore.isKidsProfileActive.collectAsState()
++                    val strNavLibrary = stringResource(R.string.nav_library)
 +                    // Forbidden Vid sidebar: Home, Search, Movies, TV Series (+ Settings on the primary profile).
                      val drawerItems = remember(
                          strNavHome,
@@ -476,7 +481,9 @@ index 349a4f389..bd06b4644 100644
 +                        strNavSeries,
                          strNavSettings,
 -                        discoverLocation
-+                        showSettingsInSidebar
++                        showSettingsInSidebar,
++                        kidsActive,
++                        strNavLibrary
                      ) {
                          buildList {
 -                            add(
@@ -498,6 +505,10 @@ index 349a4f389..bd06b4644 100644
 +                            add(DrawerItem(route = Screen.Search.route, label = strNavSearch, iconRes = R.raw.sidebar_search))
 +                            add(DrawerItem(route = Screen.Movies.route, label = strNavMovies, icon = androidx.compose.material.icons.Icons.Default.Movie))
 +                            add(DrawerItem(route = Screen.Series.route, label = strNavSeries, icon = androidx.compose.material.icons.Icons.Default.Tv))
++                            // Forbidden Vid: kids profiles also get their own Library.
++                            if (kidsActive) {
++                                add(DrawerItem(route = Screen.Library.route, label = strNavLibrary, icon = androidx.compose.material.icons.Icons.Default.VideoLibrary))
++                            }
 +                            if (showSettingsInSidebar) {
 +                                add(DrawerItem(route = Screen.Settings.route, label = strNavSettings, iconRes = R.raw.sidebar_settings))
                              }
@@ -525,7 +536,7 @@ index 349a4f389..bd06b4644 100644
                          }
                      }
                      val selectedDrawerRoute = drawerItems.firstOrNull { item ->
-@@ -1147,11 +1177,12 @@ open class MainActivity : ComponentActivity() {
+@@ -1147,11 +1188,12 @@ open class MainActivity : ComponentActivity() {
                          showBanner = updateState.showBanner && currentRoute?.startsWith("player/") != true
                      )
  
@@ -540,7 +551,7 @@ index 349a4f389..bd06b4644 100644
                          onDismissUnknownSources = updateViewModel::dismissUnknownSourcesDialog,
                          onOpenUnknownSources = updateViewModel::openUnknownSourcesSettings,
                          onFeedbackShown = updateViewModel::consumeFeedbackMessage
-@@ -1166,7 +1197,38 @@ open class MainActivity : ComponentActivity() {
+@@ -1166,7 +1208,38 @@ open class MainActivity : ComponentActivity() {
                              focusedSplashTheme = null
                              hasSelectedProfileThisSession = false
                          }
@@ -580,7 +591,7 @@ index 349a4f389..bd06b4644 100644
                              CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
                                  if (modernSidebarEnabled) {
                                      ModernSidebarScaffold(
-@@ -1541,13 +1603,21 @@ private fun LegacySidebarScaffold(
+@@ -1541,13 +1614,21 @@ private fun LegacySidebarScaffold(
                      )
  
                      if (isExpanded) {
@@ -603,7 +614,7 @@ index 349a4f389..bd06b4644 100644
                                  var isProfileFocused by remember { mutableStateOf(false) }
                                  val profileItemShape = NuvioTheme.shapes.navItem
                                  val profileLeadingInset = NuvioTheme.spacing.lg + NuvioTheme.spacing.xxs
-@@ -1592,13 +1662,6 @@ private fun LegacySidebarScaffold(
+@@ -1592,13 +1673,6 @@ private fun LegacySidebarScaffold(
                                          )
                                      }
                                  }
@@ -1018,10 +1029,10 @@ index 000000000..450de28d1
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/core/kids/KidsContentFilter.kt b/app/src/main/java/com/nuvio/tv/core/kids/KidsContentFilter.kt
 new file mode 100644
-index 000000000..cff3095d6
+index 000000000..687884a92
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/core/kids/KidsContentFilter.kt
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,148 @@
 +package com.nuvio.tv.core.kids
 +
 +import android.util.Log
@@ -1066,6 +1077,22 @@ index 000000000..cff3095d6
 +                async {
 +                    if (!isHorror(item.genres) && isRatingAllowed(tier, item.id, item.rawType, item.ageRating, item.imdbId)) item else null
 +                }
++            }.awaitAll().filterNotNull()
++        }
++    }
++
++    /** Keeps only titles allowed on the active kids profile (does nothing on other profiles). */
++    suspend fun <T> filterBy(
++        items: List<T>,
++        id: (T) -> String,
++        type: (T) -> String,
++        genres: (T) -> List<String>
++    ): List<T> {
++        if (items.isEmpty()) return items
++        val tier = kidsProfileStore.activeTierNow() ?: return items
++        return coroutineScope {
++            items.map { item ->
++                async { if (!isHorror(genres(item)) && isRatingAllowed(tier, id(item), type(item), null, null)) item else null }
 +            }.awaitAll().filterNotNull()
 +        }
 +    }
@@ -1402,7 +1429,7 @@ index e66b4535f..1d0cdd648 100644
      }
  
 diff --git a/app/src/main/java/com/nuvio/tv/core/sync/ProfileSettingsSyncService.kt b/app/src/main/java/com/nuvio/tv/core/sync/ProfileSettingsSyncService.kt
-index d8a733a15..a19d67476 100644
+index d8a733a15..b90e4c44d 100644
 --- a/app/src/main/java/com/nuvio/tv/core/sync/ProfileSettingsSyncService.kt
 +++ b/app/src/main/java/com/nuvio/tv/core/sync/ProfileSettingsSyncService.kt
 @@ -313,7 +313,7 @@ class ProfileSettingsSyncService @Inject constructor(
@@ -1414,6 +1441,14 @@ index d8a733a15..a19d67476 100644
                              putSyncOriginClientId(syncClientIdentity)
                          }
                          val response = withJwtRefreshRetry {
+@@ -492,6 +492,7 @@ class ProfileSettingsSyncService @Inject constructor(
+         applyingRemoteBlob = true
+         try {
+             syncedFeatures.forEach { feature ->
++                if (profileId != 1 && feature in com.nuvio.tv.data.local.FV_SHARED_WITH_PRIMARY) return@forEach
+                 val featureJson = featuresJson[feature]?.jsonObject ?: return@forEach
+                 if (feature == PluginDataStore.FEATURE) {
+                     importPluginSettings(profileId, featureJson)
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/ExperienceModeDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/ExperienceModeDataStore.kt
 index 202665d62..3607cd196 100644
 --- a/app/src/main/java/com/nuvio/tv/data/local/ExperienceModeDataStore.kt
@@ -1449,6 +1484,36 @@ index 1d0da5b7e..d82e26a76 100644
          } else {
              listOf(defaultPrimaryProfile())
          }
+diff --git a/app/src/main/java/com/nuvio/tv/data/local/ProfileDataStoreFactory.kt b/app/src/main/java/com/nuvio/tv/data/local/ProfileDataStoreFactory.kt
+index f8bbc1d49..6a525b1fb 100644
+--- a/app/src/main/java/com/nuvio/tv/data/local/ProfileDataStoreFactory.kt
++++ b/app/src/main/java/com/nuvio/tv/data/local/ProfileDataStoreFactory.kt
+@@ -77,7 +77,8 @@ class ProfileDataStoreFactory @Inject constructor(
+     val corruptedFileNames: MutableSet<String> = ConcurrentHashMap.newKeySet()
+ 
+     fun get(profileId: Int, featureName: String): DataStore<Preferences> {
+-        val fileName = if (profileId == 1) featureName else "${featureName}_p$profileId"
++        // Forbidden Vid: every profile (kids too) uses the primary profile's home screen and look settings.
++        val fileName = if (profileId == 1 || featureName in FV_SHARED_WITH_PRIMARY) featureName else "${featureName}_p$profileId"
+         synchronized(lock) {
+             cache[fileName]?.let { return it.store }
+             return createAndCache(fileName).store
+@@ -254,3 +255,15 @@ private class ShadowCopyDataStore(
+         return result
+     }
+ }
++
++/** Forbidden Vid: settings that always come from the primary profile. */
++internal val FV_SHARED_WITH_PRIMARY = setOf(
++    "layout_settings",
++    "theme_settings",
++    "trailer_settings",
++    "ambient_mode_settings",
++    "collections",
++    "player_settings",
++    "tmdb_settings",
++    "stream_badge_settings"
++)
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/TraktSettingsDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/TraktSettingsDataStore.kt
 index 6f135af78..7ed785d10 100644
 --- a/app/src/main/java/com/nuvio/tv/data/local/TraktSettingsDataStore.kt
@@ -2897,6 +2962,38 @@ index 000000000..1252bf463
 +        )
 +    }
 +}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/library/LibraryViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/library/LibraryViewModel.kt
+index 1717a6ca4..1a7c22a09 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/library/LibraryViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/library/LibraryViewModel.kt
+@@ -38,6 +38,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.mapLatest
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+@@ -173,6 +174,7 @@ class LibraryViewModel @Inject constructor(
+     private val watchProgressRepository: com.nuvio.tv.domain.repository.WatchProgressRepository,
+     private val watchedSeriesStateHolder: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
+     private val profileManager: com.nuvio.tv.core.profile.ProfileManager,
++    private val kidsContentFilter: com.nuvio.tv.core.kids.KidsContentFilter,
+     val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
+     @ApplicationContext private val context: Context
+ ) : ViewModel() {
+@@ -635,7 +637,10 @@ class LibraryViewModel @Inject constructor(
+             combine(
+                 libraryRepository.sourceMode,
+                 libraryRepository.isSyncing,
+-                libraryRepository.libraryItems,
++                // Forbidden Vid: on a kids profile the Library only shows titles allowed for its age level.
++                libraryRepository.libraryItems.mapLatest { entries ->
++                    kidsContentFilter.filterBy(entries, { it.id }, { it.type }, { it.genres })
++                },
+                 libraryRepository.listTabs,
+                 libraryPreferences.sortOption,
+                 authManager.authState,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
 index 41188dc9c..feb765393 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
