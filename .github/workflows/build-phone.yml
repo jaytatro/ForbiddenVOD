@@ -102,7 +102,15 @@ jobs:
         working-directory: nuvio
         env:
           FV_BUILD: ${{ github.run_number }}
-        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.android.distribution=full --stacktrace
+        run: |
+          # The stock settings ask for a 12 GB Gradle daemon plus an 8 GB Kotlin daemon, more than a
+          # 16 GB runner has. Compile Kotlin inside one 10 GB Gradle process instead.
+          ( while sleep 120; do echo "::group::memory $(date -u +%H:%M:%S)"; free -m; echo "::endgroup::"; done ) &
+          timeout 100m ./gradlew :androidApp:assembleFullRelease \
+            -Pnuvio.android.distribution=full \
+            -Dorg.gradle.jvmargs="-Xmx10g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=2048m" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --no-daemon --console=plain --stacktrace
 
       - name: Collect APKs
         run: |
