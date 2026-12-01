@@ -2946,6 +2946,20 @@ index 41188dc9c..feb765393 100644
                  preferSoftwareAudioOnly = isBluetoothAudioOutput,
                  mapDv7ToHevc = mapDv7ToHevcEnabled,
                  onPlaybackSpeedAwareAudioSinkCreated = { playbackSpeedAwareAudioSink = it },
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+index 76a60dbe4..2ad3ddc59 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+@@ -1618,7 +1618,8 @@ fun PlayerScreen(
+                 onShowChaptersPanel = { viewModel.onEvent(PlayerEvent.OnShowChaptersPanel) },
+                 onShowEpisodesPanel = { viewModel.onEvent(PlayerEvent.OnShowEpisodesPanel) },
+                 onShowSourcesPanel = { viewModel.onEvent(PlayerEvent.OnShowSourcesPanel) },
+-                onShowPartyPanel = if (partyAvailable && viewModel.canUseParty) {
++                // Forbidden Vid: the Watch Party button (start a party / get its code) is always in the player.
++                onShowPartyPanel = if (viewModel.canUseParty) {
+                     { viewModel.onEvent(PlayerEvent.OnShowPartyPanel) }
+                 } else {
+                     null
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
 index 5993b786e..3b0efcf68 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
@@ -3713,6 +3727,49 @@ index 000000000..b9f8a171a
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt
+index 6245b49b4..a9d1f7753 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt
+@@ -36,10 +36,15 @@ internal enum class PlaybackSection(
+     P2P(R.string.settings_p2p_title, R.string.settings_p2p_subtitle, Icons.Default.Hub)
+ }
+ 
+-internal fun visiblePlaybackSections(settings: PlayerSettings): List<PlaybackSection> =
+-    PlaybackSection.entries.filter { section ->
+-        section != PlaybackSection.BUFFER_NETWORK || settings.usesExoPlayerEngine
+-    }
++// Forbidden Vid: only these playback sections, in this order.
++@Suppress("UNUSED_PARAMETER")
++internal fun visiblePlaybackSections(settings: PlayerSettings): List<PlaybackSection> = listOf(
++    PlaybackSection.SUBTITLES,
++    PlaybackSection.VIDEO,
++    PlaybackSection.PLAYER,
++    PlaybackSection.UP_NEXT,
++    PlaybackSection.STREAM_SELECTION
++)
+ 
+ internal val PlayerSettings.usesExoPlayerEngine: Boolean
+     get() = internalPlayerEngine == InternalPlayerEngine.EXOPLAYER ||
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsSections.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsSections.kt
+index cd554a5ae..f3efd4425 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsSections.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsSections.kt
+@@ -51,8 +51,12 @@ internal fun PlaybackSettingsSections(
+             items(items = sections, key = { it.name }) { section ->
+                 val expanded = section.name in expandedSections
+                 SettingsCollapsibleSection(
+-                    title = stringResource(section.title),
+-                    description = stringResource(section.description),
++                    title = if (section == PlaybackSection.PLAYER) "Video Decoder" else stringResource(section.title),
++                    description = if (section == PlaybackSection.PLAYER) {
++                        "Which video player and decoder Forbidden Vid uses"
++                    } else {
++                        stringResource(section.description)
++                    },
+                     icon = section.icon,
+                     expanded = expanded,
+                     onToggle = {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ProfileSettingsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ProfileSettingsViewModel.kt
 index 78935e68b..8ca34a894 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ProfileSettingsViewModel.kt
@@ -3727,10 +3784,10 @@ index 78935e68b..8ca34a894 100644
              )
              if (newProfile != null) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
-index e7df43304..9a83ed02b 100644
+index e7df43304..b89388112 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
-@@ -31,12 +31,14 @@ internal fun visibleSettingsCategories(
+@@ -31,12 +31,17 @@ internal fun visibleSettingsCategories(
      isWatchPartyAvailable: Boolean = false
  ): List<SettingsCategory> = SettingsCategory.entries.filter { category ->
      when (category) {
@@ -3739,6 +3796,9 @@ index e7df43304..9a83ed02b 100644
          SettingsCategory.ACCOUNT,
          SettingsCategory.PROFILES -> isPrimaryProfile
 -        SettingsCategory.WATCH_PARTY -> isWatchPartyAvailable
++        // Playback: Subtitles, Video, Video Decoder, Up Next and Stream Selection.
++        SettingsCategory.PLAYBACK -> isPrimaryProfile
++        SettingsCategory.WATCH_PARTY -> true
 +        // Shown as "Updates" (check for a newer Forbidden Vid build).
 +        SettingsCategory.ABOUT -> isPrimaryProfile && com.nuvio.tv.core.build.AppFeaturePolicy.inAppUpdatesEnabled
          SettingsCategory.DEBUG -> isDebugBuild && !isEssentialMode
@@ -3749,7 +3809,7 @@ index e7df43304..9a83ed02b 100644
  }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
-index 9f75a94a0..6d832d516 100644
+index 9f75a94a0..0e5d15f4a 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
 @@ -37,6 +37,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
@@ -3782,6 +3842,15 @@ index 9f75a94a0..6d832d516 100644
      SettingsCategory.DEBUG -> SettingsSectionSpec(category, stringResource(R.string.settings_debug), Icons.Default.BugReport, destination = SettingsSectionDestination.Inline)
      SettingsCategory.EXPERIENCE -> SettingsSectionSpec(category, stringResource(R.string.settings_experience), Icons.Default.Tune, destination = SettingsSectionDestination.Inline)
  }
+@@ -893,7 +895,7 @@ private fun SettingsDetailPane(
+             },
+             essentialMode = isEssentialMode
+         )
+-        SettingsCategory.PLAYBACK -> if (isEssentialMode) {
++        SettingsCategory.PLAYBACK -> if (false) {
+             EssentialPlaybackSettingsContent(
+                 initialFocusRequester = if (allowDetailAutofocus) {
+                     contentFocusRequesters[SettingsCategory.PLAYBACK]
 @@ -945,9 +947,7 @@ private fun SettingsDetailPane(
              animeSkipFocusRequester = integrationAnimeSkipFocusRequester,
              autoFocusEnabled = allowDetailAutofocus
