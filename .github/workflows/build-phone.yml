@@ -123,6 +123,22 @@ jobs:
           done
           ls -la out
 
+      - name: Check APK (name, package, version, signing key)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=out/ForbiddenVid-Phone-arm64-v8a.apk
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|application-icon-480|launchable-activity)"
+          PHONE_CERT=$("$BT/apksigner" verify --print-certs "$APK" | grep "SHA-256 digest" | head -1)
+          echo "Phone: $PHONE_CERT"
+          mkdir -p "$RUNNER_TEMP/tv"
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern 'ForbiddenVid-arm64-v8a.apk' --dir "$RUNNER_TEMP/tv"; then
+            TV_CERT=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/tv/ForbiddenVid-arm64-v8a.apk" | grep "SHA-256 digest" | head -1)
+            echo "TV:    $TV_CERT"
+            [ "$PHONE_CERT" = "$TV_CERT" ] && echo "Same signing key as the TV app"
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: ForbiddenVid-Phone
