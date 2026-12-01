@@ -22,4 +22,24 @@ Optional repository secrets (Settings → Secrets and variables → Actions):
 
 Builds are always signed with `signing/forbiddenvid.jks`, so each new build installs over the previous one.
 
-Licensed GPL-3.0, like NuvioTV.
+## Phone app
+
+A matching Android phone/tablet app, a rebrand of [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile) (GPL-3.0):
+
+- Same name, toxic-green theme, logo, app icon and *plug in the revolution*
+- Sign in with your Nuvio email and password only; addons are managed on nuvio.tv
+- Extra profiles use the primary profile's addons, settings and API keys; PINs use a number pad
+- Kids profiles (set by the primary profile when editing a profile) with age levels:
+  0–4 (G / TV-Y), 4–6 (G / TV-Y, TV-G), 6–9 (G, PG / TV-Y, TV-Y7, TV-G) and Tweens (G, PG, PG-13 / up to TV-PG).
+  No horror and nothing rated R; titles that can't be rated are hidden
+- No peer-to-peer or uncached debrid streams
+- Continue Watching split into Movies and TV Series, with new episodes first
+- Watch Party, in-app updates from this repository's phone releases, audio always decoded to plain PCM
+
+`patches/forbiddenvid-phone.patch` holds all phone changes over NuvioMobile commit
+`3cfc311b494f25213f5b95a3afdfa619b83ceb50`. The **Build Forbidden Vid Phone** workflow builds it and publishes
+`phone-v1.0.N` releases (not marked "latest", so the TV app's updates are unaffected), signed with the same key.
+
+**Download (phone):** see the newest `phone-v…` release under **Releases** → `ForbiddenVid-Phone-arm64-v8a.apk`.
+
+Licensed GPL-3.0, like NuvioTV and NuvioMobile.
