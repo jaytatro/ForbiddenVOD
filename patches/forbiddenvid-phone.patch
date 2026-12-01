@@ -1,0 +1,38 @@
+diff --git a/androidApp/build.gradle.kts b/androidApp/build.gradle.kts
+index ae97ecc..f60a8d4 100644
+--- a/androidApp/build.gradle.kts
++++ b/androidApp/build.gradle.kts
+@@ -67,11 +67,13 @@ android {
+     }
+ 
+     defaultConfig {
+-        applicationId = "com.nuvio.app"
++        applicationId = "com.forbiddenvid.mobile"
+         minSdk = libs.versions.android.minSdk.get().toInt()
+         targetSdk = libs.versions.android.targetSdk.get().toInt()
+-        versionCode = releaseAppVersionCode
+-        versionName = releaseAppVersionName
++        // Forbidden Vid: GitHub Actions passes its build number so each release is a newer version.
++        val fvBuild = System.getenv("FV_BUILD")?.toIntOrNull()
++        versionCode = if (fvBuild != null) 100000 + fvBuild else releaseAppVersionCode
++        versionName = if (fvBuild != null) "1.0.$fvBuild" else releaseAppVersionName
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+     }
+ 
+diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
+index f05011c..f3f038a 100644
+--- a/composeApp/build.gradle.kts
++++ b/composeApp/build.gradle.kts
+@@ -318,8 +318,10 @@ fun runtimeConfigBoolean(key: String, default: Boolean): Boolean =
+ val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generateRuntimeConfigs") {
+     outputDir.set(generatedRuntimeConfigDir)
+     localPropertiesFile.set(rootProject.layout.projectDirectory.file("local.properties"))
+-    appVersionName.set(releaseAppVersionName)
+-    appVersionCode.set(releaseAppVersionCode)
++    // Forbidden Vid: same version as the APK (see androidApp/build.gradle.kts).
++    val fvBuild = System.getenv("FV_BUILD")?.toIntOrNull()
++    appVersionName.set(if (fvBuild != null) "1.0.$fvBuild" else releaseAppVersionName)
++    appVersionCode.set(if (fvBuild != null) 100000 + fvBuild else releaseAppVersionCode)
+     supabaseUrl.set(runtimeConfigValue("NUVIO_SUPABASE_URL"))
+     supabaseAnonKey.set(runtimeConfigValue("NUVIO_SUPABASE_ANON_KEY"))
+     supabaseFallbackUrl.set(runtimeConfigValue("NUVIO_SUPABASE_FALLBACK_URL"))

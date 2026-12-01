@@ -3,6 +3,11 @@ name: Build Forbidden Vid
 on:
   push:
     branches: [ main ]
+    # Phone-only changes don't rebuild the TV app.
+    paths-ignore:
+      - patches/forbiddenvid-phone.patch
+      - scripts/nuvio_phone_backend_props.py
+      - .github/workflows/build-phone.yml
   workflow_dispatch:
 
 permissions:
