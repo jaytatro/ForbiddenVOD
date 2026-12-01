@@ -78,6 +78,160 @@ index eee68bd..d588f71 100644
          ResumePromptStorage.initialize(applicationContext)
          ContinueWatchingEnrichmentStorage.initialize(applicationContext)
          EpisodeReleaseNotificationsStorage.initialize(applicationContext)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.android.kt
+index a269823..73434f1 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.android.kt
+@@ -16,27 +16,27 @@ actual object CustomPosterUrlStorage {
+     }
+ 
+     actual fun loadPattern(): String? =
+-        preferences?.getString(ProfileScopedKey.of(patternKey), null)
++        preferences?.getString(ProfileScopedKey.primary(patternKey), null)
+ 
+     actual fun savePattern(pattern: String?) {
+         preferences
+             ?.edit()
+             ?.apply {
+-                if (pattern.isNullOrBlank()) remove(ProfileScopedKey.of(patternKey))
+-                else putString(ProfileScopedKey.of(patternKey), pattern.trim())
++                if (pattern.isNullOrBlank()) remove(ProfileScopedKey.primary(patternKey))
++                else putString(ProfileScopedKey.primary(patternKey), pattern.trim())
+             }
+             ?.apply()
+     }
+ 
+     actual fun loadEnabledScreens(): Set<String>? =
+-        preferences?.getStringSet(ProfileScopedKey.of(enabledScreensKey), null)
++        preferences?.getStringSet(ProfileScopedKey.primary(enabledScreensKey), null)
+ 
+     actual fun saveEnabledScreens(keys: Set<String>?) {
+         preferences
+             ?.edit()
+             ?.apply {
+-                if (keys == null) remove(ProfileScopedKey.of(enabledScreensKey))
+-                else putStringSet(ProfileScopedKey.of(enabledScreensKey), keys)
++                if (keys == null) remove(ProfileScopedKey.primary(enabledScreensKey))
++                else putStringSet(ProfileScopedKey.primary(enabledScreensKey), keys)
+             }
+             ?.apply()
+     }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.android.kt
+index a0eaa83..8b0b911 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.android.kt
+@@ -15,12 +15,12 @@ internal actual object CardDepthStyleStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.android.kt
+index eff4dd8..5ae0b73 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.android.kt
+@@ -15,12 +15,12 @@ actual object PosterCardStyleStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
+\ No newline at end of file
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.android.kt
+index caaba36..b006400 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.android.kt
+@@ -15,12 +15,12 @@ actual object CollectionMobileSettingsStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.android.kt
+index b3c0938..aefbe7a 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.android.kt
+@@ -15,12 +15,12 @@ actual object CollectionStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt
+index 5fd0d22..2698fea 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt
+@@ -15,12 +15,12 @@ internal actual object MetaScreenSettingsStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
+\ No newline at end of file
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.android.kt
+index 36bcae1..ed41a77 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.android.kt
+@@ -15,12 +15,12 @@ actual object HomeCatalogSettingsStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/kids/KidsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/kids/KidsStorage.android.kt
 new file mode 100644
 index 0000000..9f614d4
@@ -102,6 +256,25 @@ index 0000000..9f614d4
 +        preferences?.edit()?.putString(key, value)?.apply()
 +    }
 +}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.android.kt
+index 75b0268..d0770d3 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.android.kt
+@@ -15,12 +15,12 @@ actual object LibraryDisplaySettingsStorage {
+     }
+ 
+     actual fun loadPayload(): String? =
+-        preferences?.getString(ProfileScopedKey.of(payloadKey), null)
++        preferences?.getString(ProfileScopedKey.primary(payloadKey), null)
+ 
+     actual fun savePayload(payload: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(payloadKey), payload)
++            ?.putString(ProfileScopedKey.primary(payloadKey), payload)
+             ?.apply()
+     }
+ }
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
 index 7380d20..24a9674 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
@@ -139,6 +312,114 @@ index 7380d20..24a9674 100644
              .setEnableFloatOutput(enableFloatOutput)
              .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
              .setAudioProcessors(arrayOf(GainAudioProcessor(audioAmplificationDbProvider)))
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt
+index e1d96f4..1c193d6 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt
+@@ -39,68 +39,68 @@ actual object ThemeSettingsStorage {
+     }
+ 
+     actual fun loadSelectedTheme(): String? =
+-        preferences?.getString(ProfileScopedKey.of(selectedThemeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(selectedThemeKey), null)
+ 
+     actual fun saveSelectedTheme(themeName: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(selectedThemeKey), themeName)
++            ?.putString(ProfileScopedKey.primary(selectedThemeKey), themeName)
+             ?.apply()
+     }
+ 
+     actual fun loadCustomThemeColors(): String? =
+-        preferences?.getString(ProfileScopedKey.of(customThemeColorsKey), null)
++        preferences?.getString(ProfileScopedKey.primary(customThemeColorsKey), null)
+ 
+     actual fun saveCustomThemeColors(colors: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(customThemeColorsKey), colors)
++            ?.putString(ProfileScopedKey.primary(customThemeColorsKey), colors)
+             ?.apply()
+     }
+ 
+     actual fun loadAmoledEnabled(): Boolean? =
+         preferences?.let { prefs ->
+-            val key = ProfileScopedKey.of(amoledEnabledKey)
++            val key = ProfileScopedKey.primary(amoledEnabledKey)
+             if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveAmoledEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(amoledEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(amoledEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadNavBarGlowEnabled(): Boolean? =
+         preferences?.let { prefs ->
+-            val key = ProfileScopedKey.of(navBarGlowEnabledKey)
++            val key = ProfileScopedKey.primary(navBarGlowEnabledKey)
+             if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveNavBarGlowEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(navBarGlowEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(navBarGlowEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadLiquidGlassNativeTabBarEnabled(): Boolean? =
+         preferences?.let { prefs ->
+-            val key = ProfileScopedKey.of(liquidGlassNativeTabBarEnabledKey)
++            val key = ProfileScopedKey.primary(liquidGlassNativeTabBarEnabledKey)
+             if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveLiquidGlassNativeTabBarEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(liquidGlassNativeTabBarEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(liquidGlassNativeTabBarEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadSelectedAppLanguage(): String? {
+         val value = preferences?.getString(selectedAppLanguageKey, null)
+         if (value != null) return value
+-        val legacy = preferences?.getString(ProfileScopedKey.of(selectedAppLanguageKey), null)
++        val legacy = preferences?.getString(ProfileScopedKey.primary(selectedAppLanguageKey), null)
+         if (legacy != null) saveSelectedAppLanguage(legacy)
+         return legacy
+     }
+@@ -123,12 +123,12 @@ actual object ThemeSettingsStorage {
+     }
+ 
+     actual fun loadNavBarStyle(): String? =
+-        preferences?.getString(ProfileScopedKey.of(NAV_BAR_STYLE_KEY), null)
++        preferences?.getString(ProfileScopedKey.primary(NAV_BAR_STYLE_KEY), null)
+ 
+     actual fun saveNavBarStyle(styleKey: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(NAV_BAR_STYLE_KEY), styleKey)
++            ?.putString(ProfileScopedKey.primary(NAV_BAR_STYLE_KEY), styleKey)
+             ?.apply()
+     }
+ 
+@@ -143,7 +143,7 @@ actual object ThemeSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         preferences?.edit()?.apply {
+-            profileScopedSyncKeys.forEach { remove(ProfileScopedKey.of(it)) }
++            profileScopedSyncKeys.forEach { remove(ProfileScopedKey.primary(it)) }
+         }?.apply()
+ 
+         payload.decodeSyncString(selectedThemeKey)?.let(::saveSelectedTheme)
 diff --git a/composeApp/src/androidMain/res/drawable-nodpi/ic_splash_logo.webp b/composeApp/src/androidMain/res/drawable-nodpi/ic_splash_logo.webp
 index b5230128f7bcbb162c5ee89e30cad7d304fd0966..c6dbf0a417e11c633c40f38f03fc71905d7f0f2c 100644
 GIT binary patch
@@ -117129,6 +117410,18 @@ index df785b8..3d25e03 100644
  private val REGISTRATION_INTERVAL = 15.minutes
  
  internal data class DeviceClientMetadata(
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/storage/ProfileScopedKey.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/storage/ProfileScopedKey.kt
+index 0b3b678..eb4dc3b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/storage/ProfileScopedKey.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/storage/ProfileScopedKey.kt
+@@ -6,4 +6,7 @@ import com.nuvio.app.features.profiles.ProfileRepository
+ object ProfileScopedKey {
+     fun of(baseKey: String): String = "${baseKey}_${ProfileRepository.activeProfileId}"
+     fun of(baseKey: String, profileId: Int): String = "${baseKey}_$profileId"
++
++    /** Forbidden Vid: Home layout and look settings always come from the primary profile. */
++    fun primary(baseKey: String): String = "${baseKey}_1"
+ }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/sync/ProfileSettingsSync.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/sync/ProfileSettingsSync.kt
 index 649da06..77bb088 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/sync/ProfileSettingsSync.kt
@@ -117386,17 +117679,15 @@ index ac6fb8f..4566d8f 100644
  
          Spacer(modifier = Modifier.height(12.dp))
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/auth/AuthScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/auth/AuthScreen.kt
-index d3d372a..f6260c8 100644
+index d3d372a..7709a0a 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/auth/AuthScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/auth/AuthScreen.kt
-@@ -789,45 +789,12 @@ private fun AuthForm(
+@@ -789,54 +789,7 @@ private fun AuthForm(
              onClick = onSubmit,
          )
  
-+        // Forbidden Vid: sign in with a Nuvio email and password only. Accounts and addons are
-+        // created and managed on nuvio.tv.
-         Spacer(modifier = Modifier.height(metrics.toggleTop))
- 
+-        Spacer(modifier = Modifier.height(metrics.toggleTop))
+-
 -        AuthModeToggle(
 -            isSignUp = isSignUp,
 -            scale = scale,
@@ -117432,32 +117723,18 @@ index d3d372a..f6260c8 100644
 -
 -        Spacer(modifier = Modifier.height(14.dp))
 -
-         Text(
+-        Text(
 -            text = stringResource(Res.string.compose_auth_store_locally),
-+            text = "Use your Nuvio email and password. Create an account and manage your addons at nuvio.tv.",
-             modifier = Modifier.fillMaxWidth(),
-             style = MaterialTheme.typography.bodyMedium.copy(
-                 color = AuthTextMuted,
-@@ -837,6 +804,22 @@ private fun AuthForm(
-             ),
-             textAlign = TextAlign.Center,
-         )
-+
-+        Spacer(modifier = Modifier.height(10.dp))
-+
-+        Text(
-+            text = "Open nuvio.tv",
-+            modifier = Modifier
-+                .fillMaxWidth()
-+                .clickable { uriHandler.openUri("https://nuvio.tv") }
-+                .padding(vertical = 8.dp),
-+            style = MaterialTheme.typography.bodyMedium.copy(
-+                color = MaterialTheme.colorScheme.primary,
-+                fontSize = (14f * scale).sp,
-+                fontWeight = FontWeight.SemiBold,
-+            ),
-+            textAlign = TextAlign.Center,
-+        )
+-            modifier = Modifier.fillMaxWidth(),
+-            style = MaterialTheme.typography.bodyMedium.copy(
+-                color = AuthTextMuted,
+-                fontSize = (13f * scale).sp,
+-                lineHeight = (18f * scale).sp,
+-                fontWeight = FontWeight.Normal,
+-            ),
+-            textAlign = TextAlign.Center,
+-        )
++        // Forbidden Vid: email and password sign-in only, with no sign-up or other options.
      }
  }
  
@@ -117475,6 +117752,28 @@ index b4d3efa..8746b6f 100644
          rawItemCount = parsed.rawItemCount,
          nextSkip = nextSkip,
      )
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/CollectionSyncService.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/CollectionSyncService.kt
+index e756a1f..bac6a33 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/CollectionSyncService.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/CollectionSyncService.kt
+@@ -48,7 +48,8 @@ object CollectionSyncService {
+         if (ProfileRepository.activeProfileId != profileId) return
+         runCatching {
+             val params = buildJsonObject {
+-                put("p_profile_id", profileId)
++                // Forbidden Vid: every profile shows the primary profile's Home collections.
++                put("p_profile_id", 1)
+             }
+             val result = SupabaseProvider.client.postgrest.rpc("sync_pull_collections", params)
+             if (ProfileRepository.activeProfileId != profileId) return@runCatching
+@@ -107,6 +108,7 @@ object CollectionSyncService {
+     }
+ 
+     private suspend fun pushToRemote(profileId: Int) {
++        if (profileId != 1) return // Forbidden Vid: only the primary profile saves Home collections
+         runCatching {
+             if (ProfileRepository.activeProfileId != profileId) return@runCatching
+             val collectionsJson = CollectionRepository.exportToJson()
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
 index ce28a45..0629180 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
@@ -117586,6 +117885,28 @@ index 7dd5eaf..48656ae 100644
  ) {
      val playbackAvailability = rememberPlaybackAvailability()
      val shuffleProfile by remember {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsSyncService.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsSyncService.kt
+index 7923fa0..ba48ca6 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsSyncService.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsSyncService.kt
+@@ -147,6 +147,7 @@ object HomeCatalogSettingsSyncService {
+     }
+ 
+     private suspend fun pushToRemote(token: PullToken) {
++        if (token.profileId != 1) return // Forbidden Vid: only the primary profile saves the Home layout
+         runCatching {
+             val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
+             val jsonElement = mergedSharedPayloadJson(token, payload)
+@@ -196,7 +197,8 @@ object HomeCatalogSettingsSyncService {
+         profileId: Int,
+     ): SupabaseHomeCatalogSettingsBlob? {
+         val params = buildJsonObject {
+-            put("p_profile_id", profileId)
++            // Forbidden Vid: every profile shows the primary profile's Home layout.
++            put("p_profile_id", 1)
+             put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
+         }
+         val result = SupabaseProvider.client.postgrest.rpc("sync_pull_home_catalog_settings", params)
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
 index 8e2fe08..ce9aee0 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
@@ -118288,6 +118609,39 @@ index b8ba7b9..70d08fd 100644
          val connection = ServerRepository.connection(target.connectionId) ?: throw ServerException(ServerFailure.NOT_FOUND)
          target.collectionId?.let { collectionId ->
              return pageOf(connection, skip, limit) {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt
+index cfaea7a..55dca66 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt
+@@ -112,27 +112,7 @@ internal fun LazyListScope.settingsFooterContent(isTablet: Boolean) {
+                 height = if (isTablet) 30.dp else 26.dp,
+                 modifier = Modifier.align(Alignment.CenterHorizontally),
+             )
+-            androidx.compose.foundation.layout.Spacer(
+-                modifier = Modifier.height(if (isTablet) 10.dp else 8.dp),
+-            )
+-            Text(
+-                text = stringResource(Res.string.compose_about_made_with),
+-                modifier = Modifier.fillMaxWidth(),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                textAlign = TextAlign.Center,
+-            )
+-            Text(
+-                text = stringResource(
+-                    Res.string.compose_about_version_format,
+-                    AppVersionConfig.VERSION_NAME,
+-                    AppVersionConfig.VERSION_CODE,
+-                ),
+-                modifier = Modifier.fillMaxWidth(),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                textAlign = TextAlign.Center,
+-            )
++            // Forbidden Vid: no "Made with ... by Tapframe" or version line under the logo.
+         }
+     }
+ }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppearanceSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppearanceSettingsPage.kt
 index 865dd51..3b01d8f 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppearanceSettingsPage.kt
@@ -118474,6 +118828,144 @@ index f90e8fe..22ffe9e 100644
 +
 +/** Forbidden Vid phone release tags look like "phone-v1.0.12". */
 +internal const val PHONE_TAG_PREFIX = "phone-"
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.ios.kt
+index fa59140..42be1ca 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/core/poster/CustomPosterUrlStorage.ios.kt
+@@ -8,29 +8,29 @@ actual object CustomPosterUrlStorage {
+     private const val enabledScreensKey = "custom_poster_enabled_screens"
+ 
+     actual fun loadPattern(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(patternKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(patternKey))
+ 
+     actual fun savePattern(pattern: String?) {
+         if (pattern.isNullOrBlank()) {
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(patternKey))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(patternKey))
+         } else {
+-            NSUserDefaults.standardUserDefaults.setObject(pattern.trim(), forKey = ProfileScopedKey.of(patternKey))
++            NSUserDefaults.standardUserDefaults.setObject(pattern.trim(), forKey = ProfileScopedKey.primary(patternKey))
+         }
+     }
+ 
+     @Suppress("UNCHECKED_CAST")
+     actual fun loadEnabledScreens(): Set<String>? {
+         val array = NSUserDefaults.standardUserDefaults.arrayForKey(
+-            ProfileScopedKey.of(enabledScreensKey)
++            ProfileScopedKey.primary(enabledScreensKey)
+         ) as? List<String> ?: return null
+         return array.toSet()
+     }
+ 
+     actual fun saveEnabledScreens(keys: Set<String>?) {
+         if (keys == null) {
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(enabledScreensKey))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(enabledScreensKey))
+         } else {
+-            NSUserDefaults.standardUserDefaults.setObject(keys.toList(), forKey = ProfileScopedKey.of(enabledScreensKey))
++            NSUserDefaults.standardUserDefaults.setObject(keys.toList(), forKey = ProfileScopedKey.primary(enabledScreensKey))
+         }
+     }
+ }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.ios.kt
+index 3a52ff9..9079cab 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/CardDepthStyleStorage.ios.kt
+@@ -7,9 +7,9 @@ internal actual object CardDepthStyleStorage {
+     private const val payloadKey = "card_depth_style_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.ios.kt
+index 67a5083..cc0dd98 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleStorage.ios.kt
+@@ -7,9 +7,9 @@ actual object PosterCardStyleStorage {
+     private const val payloadKey = "poster_card_style_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
+\ No newline at end of file
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.ios.kt
+index e214807..3d17bbf 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionMobileSettingsStorage.ios.kt
+@@ -7,9 +7,9 @@ actual object CollectionMobileSettingsStorage {
+     private const val payloadKey = "collection_mobile_settings_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.ios.kt
+index fa5ed99..9a83049 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/collection/CollectionStorage.ios.kt
+@@ -7,9 +7,9 @@ actual object CollectionStorage {
+     private const val payloadKey = "collections_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt
+index 379562f..34398f5 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt
+@@ -7,9 +7,9 @@ internal actual object MetaScreenSettingsStorage {
+     private const val payloadKey = "meta_screen_settings_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
+\ No newline at end of file
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.ios.kt
+index a8e4de3..cdee42c 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/home/HomeCatalogSettingsStorage.ios.kt
+@@ -7,9 +7,9 @@ actual object HomeCatalogSettingsStorage {
+     private const val payloadKey = "catalog_settings_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
 diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/kids/KidsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/kids/KidsStorage.ios.kt
 new file mode 100644
 index 0000000..97266d2
@@ -118492,3 +118984,120 @@ index 0000000..97266d2
 +        NSUserDefaults.standardUserDefaults.setObject(value, forKey = "fv_kids_$key")
 +    }
 +}
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.ios.kt
+index aeeef6f..cb21394 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/library/LibraryDisplaySettingsStorage.ios.kt
+@@ -7,9 +7,9 @@ actual object LibraryDisplaySettingsStorage {
+     private const val payloadKey = "library_display_settings_payload"
+ 
+     actual fun loadPayload(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(payloadKey))
+ 
+     actual fun savePayload(payload: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
++        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
+     }
+ }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt
+index 9dfea14..be146ae 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt
+@@ -28,22 +28,22 @@ actual object ThemeSettingsStorage {
+     )
+ 
+     actual fun loadSelectedTheme(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(selectedThemeKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(selectedThemeKey))
+ 
+     actual fun saveSelectedTheme(themeName: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(themeName, forKey = ProfileScopedKey.of(selectedThemeKey))
++        NSUserDefaults.standardUserDefaults.setObject(themeName, forKey = ProfileScopedKey.primary(selectedThemeKey))
+     }
+ 
+     actual fun loadCustomThemeColors(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(customThemeColorsKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(customThemeColorsKey))
+ 
+     actual fun saveCustomThemeColors(colors: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(colors, forKey = ProfileScopedKey.of(customThemeColorsKey))
++        NSUserDefaults.standardUserDefaults.setObject(colors, forKey = ProfileScopedKey.primary(customThemeColorsKey))
+     }
+ 
+     actual fun loadAmoledEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(amoledEnabledKey)
++        val key = ProfileScopedKey.primary(amoledEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -52,12 +52,12 @@ actual object ThemeSettingsStorage {
+     }
+ 
+     actual fun saveAmoledEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(amoledEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(amoledEnabledKey))
+     }
+ 
+     actual fun loadNavBarGlowEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(navBarGlowEnabledKey)
++        val key = ProfileScopedKey.primary(navBarGlowEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -66,12 +66,12 @@ actual object ThemeSettingsStorage {
+     }
+ 
+     actual fun saveNavBarGlowEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(navBarGlowEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(navBarGlowEnabledKey))
+     }
+ 
+     actual fun loadLiquidGlassNativeTabBarEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(liquidGlassNativeTabBarEnabledKey)
++        val key = ProfileScopedKey.primary(liquidGlassNativeTabBarEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -82,14 +82,14 @@ actual object ThemeSettingsStorage {
+     actual fun saveLiquidGlassNativeTabBarEnabled(enabled: Boolean) {
+         NSUserDefaults.standardUserDefaults.setBool(
+             enabled,
+-            forKey = ProfileScopedKey.of(liquidGlassNativeTabBarEnabledKey),
++            forKey = ProfileScopedKey.primary(liquidGlassNativeTabBarEnabledKey),
+         )
+     }
+ 
+     actual fun loadSelectedAppLanguage(): String? {
+         val value = NSUserDefaults.standardUserDefaults.stringForKey(selectedAppLanguageKey)
+         if (value != null) return value
+-        val legacy = NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(selectedAppLanguageKey))
++        val legacy = NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(selectedAppLanguageKey))
+         if (legacy != null) saveSelectedAppLanguage(legacy)
+         return legacy
+     }
+@@ -116,10 +116,10 @@ actual object ThemeSettingsStorage {
+     }
+ 
+     actual fun loadNavBarStyle(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(navBarStyleKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(navBarStyleKey))
+ 
+     actual fun saveNavBarStyle(styleKey: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(styleKey, forKey = ProfileScopedKey.of(navBarStyleKey))
++        NSUserDefaults.standardUserDefaults.setObject(styleKey, forKey = ProfileScopedKey.primary(navBarStyleKey))
+     }
+ 
+     actual fun exportToSyncPayload(): JsonObject = buildJsonObject {
+@@ -133,7 +133,7 @@ actual object ThemeSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         profileScopedSyncKeys.forEach { key ->
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(key))
+         }
+ 
+         payload.decodeSyncString(selectedThemeKey)?.let(::saveSelectedTheme)
