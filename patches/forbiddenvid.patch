@@ -287,7 +287,7 @@ index 52b648362..728bc191a 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-index 349a4f389..a6ad3f054 100644
+index 349a4f389..fb5711303 100644
 --- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
 +++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
 @@ -51,6 +51,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
@@ -458,7 +458,7 @@ index 349a4f389..a6ad3f054 100644
                              if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                  add(Screen.Discover.route)
                              }
-@@ -1062,56 +1123,36 @@ open class MainActivity : ComponentActivity() {
+@@ -1062,56 +1123,34 @@ open class MainActivity : ComponentActivity() {
                      }
  
                      val strNavHome = stringResource(R.string.nav_home)
@@ -505,10 +505,8 @@ index 349a4f389..a6ad3f054 100644
 +                            add(DrawerItem(route = Screen.Search.route, label = strNavSearch, iconRes = R.raw.sidebar_search))
 +                            add(DrawerItem(route = Screen.Movies.route, label = strNavMovies, icon = androidx.compose.material.icons.Icons.Default.Movie))
 +                            add(DrawerItem(route = Screen.Series.route, label = strNavSeries, icon = androidx.compose.material.icons.Icons.Default.Tv))
-+                            // Forbidden Vid: kids profiles also get their own Library.
-+                            if (kidsActive) {
-+                                add(DrawerItem(route = Screen.Library.route, label = strNavLibrary, iconRes = R.raw.sidebar_library))
-+                            }
++                            // Forbidden Vid: Library on every profile (kids profiles only see titles for their age level).
++                            add(DrawerItem(route = Screen.Library.route, label = strNavLibrary, iconRes = R.raw.sidebar_library))
 +                            if (showSettingsInSidebar) {
 +                                add(DrawerItem(route = Screen.Settings.route, label = strNavSettings, iconRes = R.raw.sidebar_settings))
                              }
@@ -536,7 +534,7 @@ index 349a4f389..a6ad3f054 100644
                          }
                      }
                      val selectedDrawerRoute = drawerItems.firstOrNull { item ->
-@@ -1147,11 +1188,12 @@ open class MainActivity : ComponentActivity() {
+@@ -1147,11 +1186,12 @@ open class MainActivity : ComponentActivity() {
                          showBanner = updateState.showBanner && currentRoute?.startsWith("player/") != true
                      )
  
@@ -551,7 +549,7 @@ index 349a4f389..a6ad3f054 100644
                          onDismissUnknownSources = updateViewModel::dismissUnknownSourcesDialog,
                          onOpenUnknownSources = updateViewModel::openUnknownSourcesSettings,
                          onFeedbackShown = updateViewModel::consumeFeedbackMessage
-@@ -1166,7 +1208,38 @@ open class MainActivity : ComponentActivity() {
+@@ -1166,7 +1206,38 @@ open class MainActivity : ComponentActivity() {
                              focusedSplashTheme = null
                              hasSelectedProfileThisSession = false
                          }
@@ -591,7 +589,7 @@ index 349a4f389..a6ad3f054 100644
                              CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
                                  if (modernSidebarEnabled) {
                                      ModernSidebarScaffold(
-@@ -1541,13 +1614,21 @@ private fun LegacySidebarScaffold(
+@@ -1541,13 +1612,21 @@ private fun LegacySidebarScaffold(
                      )
  
                      if (isExpanded) {
@@ -614,7 +612,7 @@ index 349a4f389..a6ad3f054 100644
                                  var isProfileFocused by remember { mutableStateOf(false) }
                                  val profileItemShape = NuvioTheme.shapes.navItem
                                  val profileLeadingInset = NuvioTheme.spacing.lg + NuvioTheme.spacing.xxs
-@@ -1592,13 +1673,6 @@ private fun LegacySidebarScaffold(
+@@ -1592,13 +1671,6 @@ private fun LegacySidebarScaffold(
                                          )
                                      }
                                  }
