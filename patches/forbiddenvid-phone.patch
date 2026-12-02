@@ -19,6 +19,28 @@ index ae97ecc..f60a8d4 100644
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
      }
  
+diff --git a/androidApp/src/full/AndroidManifest.xml b/androidApp/src/full/AndroidManifest.xml
+index 47497cd..8e3132c 100644
+--- a/androidApp/src/full/AndroidManifest.xml
++++ b/androidApp/src/full/AndroidManifest.xml
+@@ -2,5 +2,17 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ 
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
++    <!-- Forbidden Vid: lets the app reopen itself after an update installs. -->
++    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
++
++    <application>
++        <receiver
++            android:name="com.nuvio.app.features.updater.FvAppRelaunchReceiver"
++            android:exported="false">
++            <intent-filter>
++                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++            </intent-filter>
++        </receiver>
++    </application>
+ 
+ </manifest>
 diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
 index f05011c..f3f038a 100644
 --- a/composeApp/build.gradle.kts
@@ -66,6 +88,93 @@ index 3766335..d3acccf 100644
 -    actual val customServerConnectionsEnabled: Boolean = true
 +    actual val customServerConnectionsEnabled: Boolean = false
  }
+diff --git a/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/AndroidAppUpdaterPlatform.kt b/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/AndroidAppUpdaterPlatform.kt
+index fda977b..42a5470 100644
+--- a/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/AndroidAppUpdaterPlatform.kt
++++ b/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/AndroidAppUpdaterPlatform.kt
+@@ -27,6 +27,7 @@ object AndroidAppUpdaterPlatform {
+     private const val preferencesName = "nuvio_updater"
+     private const val ignoredTagKey = "ignored_release_tag"
+     private const val updateChannelKey = "update_channel"
++    private const val relaunchAskedKey = "fv_relaunch_permission_asked"
+ 
+     private val httpClient = OkHttpClient.Builder()
+         .connectTimeout(60, TimeUnit.SECONDS)
+@@ -150,6 +151,30 @@ object AndroidAppUpdaterPlatform {
+             apkFile,
+         )
+ 
++        // Forbidden Vid: reopen the app once the update is installed. Android needs "Display over
++        // other apps" for that, so the first time we ask for it and the person taps Install again.
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Settings.canDrawOverlays(context)) {
++            val prefs = preferences()
++            if (!prefs.getBoolean(relaunchAskedKey, false)) {
++                prefs.edit().putBoolean(relaunchAskedKey, true).apply()
++                val opened = runCatching {
++                    context.startActivity(
++                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
++                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++                    )
++                }.isSuccess
++                if (opened) {
++                    android.widget.Toast.makeText(
++                        context,
++                        "Turn on \"Display over other apps\" so Forbidden Vid can reopen after updating, then go back and tap Install.",
++                        android.widget.Toast.LENGTH_LONG,
++                    ).show()
++                    return@runCatching
++                }
++            }
++        }
++        FvAppRelaunchReceiver.requestRelaunch(context)
++
+         val intent = Intent(Intent.ACTION_VIEW)
+             .setDataAndType(apkUri, "application/vnd.android.package-archive")
+             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+diff --git a/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/FvAppRelaunchReceiver.kt b/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/FvAppRelaunchReceiver.kt
+new file mode 100644
+index 0000000..7ca7484
+--- /dev/null
++++ b/composeApp/src/androidFull/kotlin/com/nuvio/app/features/updater/FvAppRelaunchReceiver.kt
+@@ -0,0 +1,38 @@
++package com.nuvio.app.features.updater
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.util.Log
++
++/**
++ * Forbidden Vid (same as the TV app): after an update the user started has installed,
++ * reopen the app. Android only allows this when "Display over other apps" is on.
++ */
++class FvAppRelaunchReceiver : BroadcastReceiver() {
++
++    override fun onReceive(context: Context, intent: Intent) {
++        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
++        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++        val requestedAt = prefs.getLong(KEY_REQUESTED_AT, 0L)
++        prefs.edit().remove(KEY_REQUESTED_AT).apply()
++        if (requestedAt == 0L || System.currentTimeMillis() - requestedAt > MAX_WAIT_MS) return
++
++        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
++        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
++        runCatching { context.startActivity(launch) }
++            .onFailure { Log.w("FvAppRelaunch", "Couldn't reopen the app after the update", it) }
++    }
++
++    companion object {
++        private const val PREFS = "fv_update_relaunch"
++        private const val KEY_REQUESTED_AT = "requested_at"
++        private const val MAX_WAIT_MS = 30 * 60 * 1000L
++
++        /** Call right before handing an update to the installer the user asked for. */
++        fun requestRelaunch(context: Context) {
++            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++                .edit().putLong(KEY_REQUESTED_AT, System.currentTimeMillis()).commit()
++        }
++    }
++}
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/MainActivity.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/MainActivity.kt
 index eee68bd..d588f71 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/MainActivity.kt
@@ -193,6 +302,65 @@ index b3c0938..aefbe7a 100644
              ?.apply()
      }
  }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.android.kt
+index 0875108..d9a63b9 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.android.kt
+@@ -167,7 +167,7 @@ actual object DebridSettingsStorage {
+ 
+     private fun loadBoolean(key: String): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val scopedKey = ProfileScopedKey.of(key)
++            val scopedKey = ProfileScopedKey.primary(key)
+             if (sharedPreferences.contains(scopedKey)) {
+                 sharedPreferences.getBoolean(scopedKey, false)
+             } else {
+@@ -178,13 +178,13 @@ actual object DebridSettingsStorage {
+     private fun saveBoolean(key: String, enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(key), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(key), enabled)
+             ?.apply()
+     }
+ 
+     private fun loadInt(key: String): Int? =
+         preferences?.let { sharedPreferences ->
+-            val scopedKey = ProfileScopedKey.of(key)
++            val scopedKey = ProfileScopedKey.primary(key)
+             if (sharedPreferences.contains(scopedKey)) {
+                 sharedPreferences.getInt(scopedKey, 0)
+             } else {
+@@ -195,17 +195,17 @@ actual object DebridSettingsStorage {
+     private fun saveInt(key: String, value: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(key), value)
++            ?.putInt(ProfileScopedKey.primary(key), value)
+             ?.apply()
+     }
+ 
+     private fun loadString(key: String): String? =
+-        preferences?.getString(ProfileScopedKey.of(key), null)
++        preferences?.getString(ProfileScopedKey.primary(key), null)
+ 
+     private fun saveString(key: String, value: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(key), value)
++            ?.putString(ProfileScopedKey.primary(key), value)
+             ?.apply()
+     }
+ 
+@@ -232,7 +232,7 @@ actual object DebridSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         preferences?.edit()?.apply {
+-            syncKeys().forEach { remove(ProfileScopedKey.of(it)) }
++            syncKeys().forEach { remove(ProfileScopedKey.primary(it)) }
+         }?.apply()
+ 
+         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt
 index 5fd0d22..2698fea 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.android.kt
@@ -275,6 +443,52 @@ index 75b0268..d0770d3 100644
              ?.apply()
      }
  }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.android.kt
+index 04cd23b..dd95f3d 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.android.kt
+@@ -51,12 +51,12 @@ actual object MdbListSettingsStorage {
+     }
+ 
+     actual fun loadApiKey(): String? =
+-        preferences?.getString(ProfileScopedKey.of(apiKey), null)
++        preferences?.getString(ProfileScopedKey.primary(apiKey), null)
+ 
+     actual fun saveApiKey(apiKey: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(this.apiKey), apiKey)
++            ?.putString(ProfileScopedKey.primary(this.apiKey), apiKey)
+             ?.apply()
+     }
+ 
+@@ -116,7 +116,7 @@ actual object MdbListSettingsStorage {
+ 
+     private fun loadBoolean(key: String): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val scopedKey = ProfileScopedKey.of(key)
++            val scopedKey = ProfileScopedKey.primary(key)
+             if (sharedPreferences.contains(scopedKey)) {
+                 sharedPreferences.getBoolean(scopedKey, false)
+             } else {
+@@ -127,7 +127,7 @@ actual object MdbListSettingsStorage {
+     private fun saveBoolean(key: String, enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(key), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(key), enabled)
+             ?.apply()
+     }
+ 
+@@ -147,7 +147,7 @@ actual object MdbListSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         preferences?.edit()?.apply {
+-            syncKeys.forEach { remove(ProfileScopedKey.of(it)) }
++            syncKeys.forEach { remove(ProfileScopedKey.primary(it)) }
+         }?.apply()
+ 
+         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
 index 7380d20..24a9674 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
@@ -312,6 +526,1329 @@ index 7380d20..24a9674 100644
              .setEnableFloatOutput(enableFloatOutput)
              .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
              .setAudioProcessors(arrayOf(GainAudioProcessor(audioAmplificationDbProvider)))
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.android.kt
+index c666138..e091ec9 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.android.kt
+@@ -232,17 +232,17 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadPlaybackBrightness(): Float? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(playbackBrightnessKey)
++            val key = ProfileScopedKey.primary(playbackBrightnessKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getFloat(key, 0f) else null
+         }
+ 
+     actual fun savePlaybackBrightness(level: Float) {
+-        preferences?.edit()?.putFloat(ProfileScopedKey.of(playbackBrightnessKey), level)?.apply()
++        preferences?.edit()?.putFloat(ProfileScopedKey.primary(playbackBrightnessKey), level)?.apply()
+     }
+ 
+     actual fun loadShowLoadingOverlay(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(showLoadingOverlayKey)
++            val key = ProfileScopedKey.primary(showLoadingOverlayKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -253,23 +253,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveShowLoadingOverlay(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(showLoadingOverlayKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(showLoadingOverlayKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadShowPlayerLoadingStatus(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(showPlayerLoadingStatusKey)
++            val key = ProfileScopedKey.primary(showPlayerLoadingStatusKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, true) else null
+         }
+ 
+     actual fun saveShowPlayerLoadingStatus(enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(showPlayerLoadingStatusKey), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(showPlayerLoadingStatusKey), enabled)?.apply()
+     }
+ 
+     actual fun loadPauseOverlayEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(pauseOverlayEnabledKey)
++            val key = ProfileScopedKey.primary(pauseOverlayEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -280,13 +280,13 @@ actual object PlayerSettingsStorage {
+     actual fun savePauseOverlayEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(pauseOverlayEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(pauseOverlayEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadUseLegacyPlayerLayout(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(useLegacyPlayerLayoutKey)
++            val key = ProfileScopedKey.primary(useLegacyPlayerLayoutKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -297,13 +297,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveUseLegacyPlayerLayout(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(useLegacyPlayerLayoutKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(useLegacyPlayerLayoutKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadShowParentalGuide(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(showParentalGuideKey)
++            val key = ProfileScopedKey.primary(showParentalGuideKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -314,23 +314,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveShowParentalGuide(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(showParentalGuideKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(showParentalGuideKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadResizeMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(resizeModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(resizeModeKey), null)
+ 
+     actual fun saveResizeMode(mode: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(resizeModeKey), mode)
++            ?.putString(ProfileScopedKey.primary(resizeModeKey), mode)
+             ?.apply()
+     }
+ 
+     actual fun loadHoldToSpeedEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(holdToSpeedEnabledKey)
++            val key = ProfileScopedKey.primary(holdToSpeedEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -341,13 +341,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveHoldToSpeedEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(holdToSpeedEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(holdToSpeedEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadHoldToSpeedValue(): Float? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(holdToSpeedValueKey)
++            val key = ProfileScopedKey.primary(holdToSpeedValueKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getFloat(key, 2f)
+             } else {
+@@ -358,13 +358,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveHoldToSpeedValue(speed: Float) {
+         preferences
+             ?.edit()
+-            ?.putFloat(ProfileScopedKey.of(holdToSpeedValueKey), speed)
++            ?.putFloat(ProfileScopedKey.primary(holdToSpeedValueKey), speed)
+             ?.apply()
+     }
+ 
+     actual fun loadTouchGesturesEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(touchGesturesEnabledKey)
++            val key = ProfileScopedKey.primary(touchGesturesEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -375,13 +375,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveTouchGesturesEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(touchGesturesEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(touchGesturesEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadExternalPlayerEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(externalPlayerEnabledKey)
++            val key = ProfileScopedKey.primary(externalPlayerEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -392,13 +392,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveExternalPlayerEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(externalPlayerEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(externalPlayerEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadExternalPlayerForwardSubtitles(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(externalPlayerForwardSubtitlesKey)
++            val key = ProfileScopedKey.primary(externalPlayerForwardSubtitlesKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -409,13 +409,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveExternalPlayerForwardSubtitles(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(externalPlayerForwardSubtitlesKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(externalPlayerForwardSubtitlesKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadExternalPlayerSendSkipSegments(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(externalPlayerSendSkipSegmentsKey)
++            val key = ProfileScopedKey.primary(externalPlayerSendSkipSegmentsKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -426,18 +426,18 @@ actual object PlayerSettingsStorage {
+     actual fun saveExternalPlayerSendSkipSegments(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(externalPlayerSendSkipSegmentsKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(externalPlayerSendSkipSegmentsKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadExternalPlayerId(): String? =
+-        preferences?.getString(ProfileScopedKey.of(externalPlayerIdKey), null)
++        preferences?.getString(ProfileScopedKey.primary(externalPlayerIdKey), null)
+ 
+     actual fun saveExternalPlayerId(playerId: String?) {
+         preferences
+             ?.edit()
+             ?.apply {
+-                val key = ProfileScopedKey.of(externalPlayerIdKey)
++                val key = ProfileScopedKey.primary(externalPlayerIdKey)
+                 if (playerId.isNullOrBlank()) {
+                     remove(key)
+                 } else {
+@@ -448,23 +448,23 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun loadPreferredAudioLanguage(): String? =
+-        preferences?.getString(ProfileScopedKey.of(preferredAudioLanguageKey), null)
++        preferences?.getString(ProfileScopedKey.primary(preferredAudioLanguageKey), null)
+ 
+     actual fun savePreferredAudioLanguage(language: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(preferredAudioLanguageKey), language)
++            ?.putString(ProfileScopedKey.primary(preferredAudioLanguageKey), language)
+             ?.apply()
+     }
+ 
+     actual fun loadSecondaryPreferredAudioLanguage(): String? =
+-        preferences?.getString(ProfileScopedKey.of(secondaryPreferredAudioLanguageKey), null)
++        preferences?.getString(ProfileScopedKey.primary(secondaryPreferredAudioLanguageKey), null)
+ 
+     actual fun saveSecondaryPreferredAudioLanguage(language: String?) {
+         preferences
+             ?.edit()
+             ?.apply {
+-                val key = ProfileScopedKey.of(secondaryPreferredAudioLanguageKey)
++                val key = ProfileScopedKey.primary(secondaryPreferredAudioLanguageKey)
+                 if (language.isNullOrBlank()) {
+                     remove(key)
+                 } else {
+@@ -475,23 +475,23 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun loadPreferredSubtitleLanguage(): String? =
+-        preferences?.getString(ProfileScopedKey.of(preferredSubtitleLanguageKey), null)
++        preferences?.getString(ProfileScopedKey.primary(preferredSubtitleLanguageKey), null)
+ 
+     actual fun savePreferredSubtitleLanguage(language: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(preferredSubtitleLanguageKey), language)
++            ?.putString(ProfileScopedKey.primary(preferredSubtitleLanguageKey), language)
+             ?.apply()
+     }
+ 
+     actual fun loadSecondaryPreferredSubtitleLanguage(): String? =
+-        preferences?.getString(ProfileScopedKey.of(secondaryPreferredSubtitleLanguageKey), null)
++        preferences?.getString(ProfileScopedKey.primary(secondaryPreferredSubtitleLanguageKey), null)
+ 
+     actual fun saveSecondaryPreferredSubtitleLanguage(language: String?) {
+         preferences
+             ?.edit()
+             ?.apply {
+-                val key = ProfileScopedKey.of(secondaryPreferredSubtitleLanguageKey)
++                val key = ProfileScopedKey.primary(secondaryPreferredSubtitleLanguageKey)
+                 if (language.isNullOrBlank()) {
+                     remove(key)
+                 } else {
+@@ -502,45 +502,45 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun loadSubtitleTextColor(): String? =
+-        preferences?.getString(ProfileScopedKey.of(subtitleTextColorKey), null)
++        preferences?.getString(ProfileScopedKey.primary(subtitleTextColorKey), null)
+ 
+     actual fun saveSubtitleTextColor(colorHex: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(subtitleTextColorKey), colorHex)
++            ?.putString(ProfileScopedKey.primary(subtitleTextColorKey), colorHex)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleAppearance(): String? =
+-        preferences?.getString(ProfileScopedKey.of(subtitleAppearanceKey), null)
++        preferences?.getString(ProfileScopedKey.primary(subtitleAppearanceKey), null)
+ 
+     actual fun saveSubtitleAppearance(value: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(subtitleAppearanceKey), value)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(subtitleAppearanceKey), value)?.apply()
+     }
+ 
+     actual fun loadSubtitleBackgroundColor(): String? =
+-        preferences?.getString(ProfileScopedKey.of(subtitleBackgroundColorKey), null)
++        preferences?.getString(ProfileScopedKey.primary(subtitleBackgroundColorKey), null)
+ 
+     actual fun saveSubtitleBackgroundColor(colorHex: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(subtitleBackgroundColorKey), colorHex)
++            ?.putString(ProfileScopedKey.primary(subtitleBackgroundColorKey), colorHex)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleOutlineColor(): String? =
+-        preferences?.getString(ProfileScopedKey.of(subtitleOutlineColorKey), null)
++        preferences?.getString(ProfileScopedKey.primary(subtitleOutlineColorKey), null)
+ 
+     actual fun saveSubtitleOutlineColor(colorHex: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(subtitleOutlineColorKey), colorHex)
++            ?.putString(ProfileScopedKey.primary(subtitleOutlineColorKey), colorHex)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleOutlineEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleOutlineEnabledKey)
++            val key = ProfileScopedKey.primary(subtitleOutlineEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, SubtitleStyleState.DEFAULT.outlineEnabled)
+             } else {
+@@ -551,13 +551,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleOutlineEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(subtitleOutlineEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(subtitleOutlineEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleOutlineWidth(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleOutlineWidthKey)
++            val key = ProfileScopedKey.primary(subtitleOutlineWidthKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, SubtitleStyleState.DEFAULT.outlineWidth)
+             } else {
+@@ -568,13 +568,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleOutlineWidth(width: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(subtitleOutlineWidthKey), width)
++            ?.putInt(ProfileScopedKey.primary(subtitleOutlineWidthKey), width)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleBold(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleBoldKey)
++            val key = ProfileScopedKey.primary(subtitleBoldKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, SubtitleStyleState.DEFAULT.bold)
+             } else {
+@@ -585,13 +585,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleBold(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(subtitleBoldKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(subtitleBoldKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleFontSizeSp(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleFontSizeSpKey)
++            val key = ProfileScopedKey.primary(subtitleFontSizeSpKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, SubtitleStyleState.DEFAULT.fontSizeSp)
+             } else {
+@@ -602,13 +602,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleFontSizeSp(fontSizeSp: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(subtitleFontSizeSpKey), fontSizeSp)
++            ?.putInt(ProfileScopedKey.primary(subtitleFontSizeSpKey), fontSizeSp)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleBottomOffset(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleBottomOffsetKey)
++            val key = ProfileScopedKey.primary(subtitleBottomOffsetKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, SubtitleStyleState.DEFAULT.bottomOffset)
+             } else {
+@@ -619,13 +619,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleBottomOffset(bottomOffset: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(subtitleBottomOffsetKey), bottomOffset)
++            ?.putInt(ProfileScopedKey.primary(subtitleBottomOffsetKey), bottomOffset)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleStripSdh(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleStripSdhKey)
++            val key = ProfileScopedKey.primary(subtitleStripSdhKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, SubtitleStyleState.DEFAULT.stripSdh)
+             } else {
+@@ -636,13 +636,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleStripSdh(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(subtitleStripSdhKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(subtitleStripSdhKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleUseForcedSubtitles(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleUseForcedSubtitlesKey)
++            val key = ProfileScopedKey.primary(subtitleUseForcedSubtitlesKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, SubtitleStyleState.DEFAULT.useForcedSubtitles)
+             } else {
+@@ -653,13 +653,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleUseForcedSubtitles(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(subtitleUseForcedSubtitlesKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(subtitleUseForcedSubtitlesKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadSubtitleShowOnlyPreferredLanguages(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(subtitleShowOnlyPreferredLanguagesKey)
++            val key = ProfileScopedKey.primary(subtitleShowOnlyPreferredLanguagesKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, SubtitleStyleState.DEFAULT.showOnlyPreferredLanguages)
+             } else {
+@@ -670,13 +670,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveSubtitleShowOnlyPreferredLanguages(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(subtitleShowOnlyPreferredLanguagesKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(subtitleShowOnlyPreferredLanguagesKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamReuseLastLinkEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamReuseLastLinkEnabledKey)
++            val key = ProfileScopedKey.primary(streamReuseLastLinkEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -687,13 +687,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamReuseLastLinkEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(streamReuseLastLinkEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(streamReuseLastLinkEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamReuseLastLinkCacheHours(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamReuseLastLinkCacheHoursKey)
++            val key = ProfileScopedKey.primary(streamReuseLastLinkCacheHoursKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 24)
+             } else {
+@@ -704,23 +704,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamReuseLastLinkCacheHours(hours: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(streamReuseLastLinkCacheHoursKey), hours)
++            ?.putInt(ProfileScopedKey.primary(streamReuseLastLinkCacheHoursKey), hours)
+             ?.apply()
+     }
+ 
+     actual fun loadAndroidPlaybackEngine(): String? =
+-        preferences?.getString(ProfileScopedKey.of(androidPlaybackEngineKey), null)
++        preferences?.getString(ProfileScopedKey.primary(androidPlaybackEngineKey), null)
+ 
+     actual fun saveAndroidPlaybackEngine(engine: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(androidPlaybackEngineKey), engine)
++            ?.putString(ProfileScopedKey.primary(androidPlaybackEngineKey), engine)
+             ?.apply()
+     }
+ 
+     actual fun loadAutoSwitchPlaybackEngineOnError(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(autoSwitchPlaybackEngineOnErrorKey)
++            val key = ProfileScopedKey.primary(autoSwitchPlaybackEngineOnErrorKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -731,13 +731,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveAutoSwitchPlaybackEngineOnError(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(autoSwitchPlaybackEngineOnErrorKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(autoSwitchPlaybackEngineOnErrorKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayFallbackOnFailure(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayFallbackOnFailureKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayFallbackOnFailureKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -748,13 +748,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayFallbackOnFailure(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(streamAutoPlayFallbackOnFailureKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(streamAutoPlayFallbackOnFailureKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayFallbackMaxSources(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayFallbackMaxSourcesKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayFallbackMaxSourcesKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 3)
+             } else {
+@@ -765,13 +765,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayFallbackMaxSources(count: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(streamAutoPlayFallbackMaxSourcesKey), count)
++            ?.putInt(ProfileScopedKey.primary(streamAutoPlayFallbackMaxSourcesKey), count)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayFallbackStartupTimeoutSeconds(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayFallbackStartupTimeoutSecondsKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayFallbackStartupTimeoutSecondsKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 15)
+             } else {
+@@ -782,23 +782,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayFallbackStartupTimeoutSeconds(seconds: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(streamAutoPlayFallbackStartupTimeoutSecondsKey), seconds)
++            ?.putInt(ProfileScopedKey.primary(streamAutoPlayFallbackStartupTimeoutSecondsKey), seconds)
+             ?.apply()
+     }
+ 
+     actual fun loadAndroidLibmpvVideoOutput(): String? =
+-        preferences?.getString(ProfileScopedKey.of(androidLibmpvVideoOutputKey), null)
++        preferences?.getString(ProfileScopedKey.primary(androidLibmpvVideoOutputKey), null)
+ 
+     actual fun saveAndroidLibmpvVideoOutput(output: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(androidLibmpvVideoOutputKey), output)
++            ?.putString(ProfileScopedKey.primary(androidLibmpvVideoOutputKey), output)
+             ?.apply()
+     }
+ 
+     actual fun loadAndroidLibmpvHardwareDecodingEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(androidLibmpvHardwareDecodingEnabledKey)
++            val key = ProfileScopedKey.primary(androidLibmpvHardwareDecodingEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -809,13 +809,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveAndroidLibmpvHardwareDecodingEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(androidLibmpvHardwareDecodingEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(androidLibmpvHardwareDecodingEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadAndroidLibmpvYuv420pEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(androidLibmpvYuv420pEnabledKey)
++            val key = ProfileScopedKey.primary(androidLibmpvYuv420pEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -825,7 +825,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadAndroidExoChaptersEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(androidExoChaptersEnabledKey)
++            val key = ProfileScopedKey.primary(androidExoChaptersEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -836,20 +836,20 @@ actual object PlayerSettingsStorage {
+     actual fun saveAndroidLibmpvYuv420pEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(androidLibmpvYuv420pEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(androidLibmpvYuv420pEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun saveAndroidExoChaptersEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(androidExoChaptersEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(androidExoChaptersEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadChapterTitleEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(chapterTitleEnabledKey)
++            val key = ProfileScopedKey.primary(chapterTitleEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -860,13 +860,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveChapterTitleEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(chapterTitleEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(chapterTitleEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadRememberAudioDelayPerDevice(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(rememberAudioDelayPerDeviceKey)
++            val key = ProfileScopedKey.primary(rememberAudioDelayPerDeviceKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -877,13 +877,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveRememberAudioDelayPerDevice(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(rememberAudioDelayPerDeviceKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(rememberAudioDelayPerDeviceKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadPersistAudioAmplification(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(persistAudioAmplificationKey)
++            val key = ProfileScopedKey.primary(persistAudioAmplificationKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -894,13 +894,13 @@ actual object PlayerSettingsStorage {
+     actual fun savePersistAudioAmplification(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(persistAudioAmplificationKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(persistAudioAmplificationKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadAudioAmplificationDb(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(audioAmplificationDbKey)
++            val key = ProfileScopedKey.primary(audioAmplificationDbKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 0)
+             } else {
+@@ -911,13 +911,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveAudioAmplificationDb(db: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(audioAmplificationDbKey), db)
++            ?.putInt(ProfileScopedKey.primary(audioAmplificationDbKey), db)
+             ?.apply()
+     }
+ 
+     actual fun loadDownmixEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(downmixEnabledKey)
++            val key = ProfileScopedKey.primary(downmixEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -928,23 +928,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveDownmixEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(downmixEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(downmixEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadAudioOutputChannels(): String? =
+-        preferences?.getString(ProfileScopedKey.of(audioOutputChannelsKey), null)
++        preferences?.getString(ProfileScopedKey.primary(audioOutputChannelsKey), null)
+ 
+     actual fun saveAudioOutputChannels(value: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(audioOutputChannelsKey), value)
++            ?.putString(ProfileScopedKey.primary(audioOutputChannelsKey), value)
+             ?.apply()
+     }
+ 
+     actual fun loadMaintainOriginalAudioOnDownmix(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(maintainOriginalAudioOnDownmixKey)
++            val key = ProfileScopedKey.primary(maintainOriginalAudioOnDownmixKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -955,13 +955,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveMaintainOriginalAudioOnDownmix(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(maintainOriginalAudioOnDownmixKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(maintainOriginalAudioOnDownmixKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadCenterMixLevelDb(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(centerMixLevelDbKey)
++            val key = ProfileScopedKey.primary(centerMixLevelDbKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 0)
+             } else {
+@@ -972,13 +972,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveCenterMixLevelDb(db: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(centerMixLevelDbKey), db)
++            ?.putInt(ProfileScopedKey.primary(centerMixLevelDbKey), db)
+             ?.apply()
+     }
+ 
+     actual fun loadDecoderPriority(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(decoderPriorityKey)
++            val key = ProfileScopedKey.primary(decoderPriorityKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 1)
+             } else {
+@@ -989,13 +989,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveDecoderPriority(priority: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(decoderPriorityKey), priority)
++            ?.putInt(ProfileScopedKey.primary(decoderPriorityKey), priority)
+             ?.apply()
+     }
+ 
+     actual fun loadMapDV7ToHevc(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(mapDV7ToHevcKey)
++            val key = ProfileScopedKey.primary(mapDV7ToHevcKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1006,13 +1006,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveMapDV7ToHevc(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(mapDV7ToHevcKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(mapDV7ToHevcKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadTunnelingEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(tunnelingEnabledKey)
++            val key = ProfileScopedKey.primary(tunnelingEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1023,47 +1023,47 @@ actual object PlayerSettingsStorage {
+     actual fun saveTunnelingEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(tunnelingEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(tunnelingEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadExoNativeMemoryEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(exoNativeMemoryEnabledKey)
++            val key = ProfileScopedKey.primary(exoNativeMemoryEnabledKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveExoNativeMemoryEnabled(enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(exoNativeMemoryEnabledKey), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(exoNativeMemoryEnabledKey), enabled)?.apply()
+     }
+ 
+     actual fun loadVodCacheEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(vodCacheEnabledKey)
++            val key = ProfileScopedKey.primary(vodCacheEnabledKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveVodCacheEnabled(enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(vodCacheEnabledKey), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(vodCacheEnabledKey), enabled)?.apply()
+     }
+ 
+     actual fun loadVodCacheSizeMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(vodCacheSizeModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(vodCacheSizeModeKey), null)
+ 
+     actual fun saveVodCacheSizeMode(mode: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(vodCacheSizeModeKey), mode)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(vodCacheSizeModeKey), mode)?.apply()
+     }
+ 
+     actual fun loadVodCacheSizeMb(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(vodCacheSizeMbKey)
++            val key = ProfileScopedKey.primary(vodCacheSizeMbKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getInt(key, VodCacheSizing.DEFAULT_SIZE_MB) else null
+         }
+ 
+     actual fun saveVodCacheSizeMb(sizeMb: Int) {
+         preferences?.edit()
+             ?.putInt(
+-                ProfileScopedKey.of(vodCacheSizeMbKey),
++                ProfileScopedKey.primary(vodCacheSizeMbKey),
+                 sizeMb.coerceIn(VodCacheSizing.MIN_SIZE_MB, VodCacheSizing.MAX_SIZE_MB),
+             )
+             ?.apply()
+@@ -1071,12 +1071,12 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadBufferEngineEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(bufferEngineEnabledKey)
++            val key = ProfileScopedKey.primary(bufferEngineEnabledKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveBufferEngineEnabled(enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(bufferEngineEnabledKey), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(bufferEngineEnabledKey), enabled)?.apply()
+     }
+ 
+     actual fun loadMinBufferMs(): Int? = loadStoredInt(minBufferMsKey)
+@@ -1105,37 +1105,37 @@ actual object PlayerSettingsStorage {
+ 
+     private fun loadStoredInt(keyBase: String): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(keyBase)
++            val key = ProfileScopedKey.primary(keyBase)
+             if (sharedPreferences.contains(key)) sharedPreferences.getInt(key, 0) else null
+         }
+ 
+     private fun saveStoredInt(keyBase: String, value: Int) {
+-        preferences?.edit()?.putInt(ProfileScopedKey.of(keyBase), value)?.apply()
++        preferences?.edit()?.putInt(ProfileScopedKey.primary(keyBase), value)?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(streamAutoPlayModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(streamAutoPlayModeKey), null)
+ 
+     actual fun saveStreamAutoPlayMode(mode: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(streamAutoPlayModeKey), mode)
++            ?.putString(ProfileScopedKey.primary(streamAutoPlayModeKey), mode)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlaySource(): String? =
+-        preferences?.getString(ProfileScopedKey.of(streamAutoPlaySourceKey), null)
++        preferences?.getString(ProfileScopedKey.primary(streamAutoPlaySourceKey), null)
+ 
+     actual fun saveStreamAutoPlaySource(source: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(streamAutoPlaySourceKey), source)
++            ?.putString(ProfileScopedKey.primary(streamAutoPlaySourceKey), source)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlaySelectedAddons(): Set<String>? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlaySelectedAddonsKey)
++            val key = ProfileScopedKey.primary(streamAutoPlaySelectedAddonsKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getStringSet(key, emptySet()) ?: emptySet()
+             } else {
+@@ -1146,13 +1146,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlaySelectedAddons(addons: Set<String>) {
+         preferences
+             ?.edit()
+-            ?.putStringSet(ProfileScopedKey.of(streamAutoPlaySelectedAddonsKey), addons)
++            ?.putStringSet(ProfileScopedKey.primary(streamAutoPlaySelectedAddonsKey), addons)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlaySelectedPlugins(): Set<String>? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlaySelectedPluginsKey)
++            val key = ProfileScopedKey.primary(streamAutoPlaySelectedPluginsKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getStringSet(key, emptySet()) ?: emptySet()
+             } else {
+@@ -1163,23 +1163,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlaySelectedPlugins(plugins: Set<String>) {
+         preferences
+             ?.edit()
+-            ?.putStringSet(ProfileScopedKey.of(streamAutoPlaySelectedPluginsKey), plugins)
++            ?.putStringSet(ProfileScopedKey.primary(streamAutoPlaySelectedPluginsKey), plugins)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayRegex(): String? =
+-        preferences?.getString(ProfileScopedKey.of(streamAutoPlayRegexKey), null)
++        preferences?.getString(ProfileScopedKey.primary(streamAutoPlayRegexKey), null)
+ 
+     actual fun saveStreamAutoPlayRegex(regex: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(streamAutoPlayRegexKey), regex)
++            ?.putString(ProfileScopedKey.primary(streamAutoPlayRegexKey), regex)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayTimeoutSeconds(): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayTimeoutSecondsKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayTimeoutSecondsKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getInt(key, 3)
+             } else {
+@@ -1190,13 +1190,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayTimeoutSeconds(seconds: Int) {
+         preferences
+             ?.edit()
+-            ?.putInt(ProfileScopedKey.of(streamAutoPlayTimeoutSecondsKey), seconds)
++            ?.putInt(ProfileScopedKey.primary(streamAutoPlayTimeoutSecondsKey), seconds)
+             ?.apply()
+     }
+ 
+     actual fun loadSkipIntroEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(skipIntroEnabledKey)
++            val key = ProfileScopedKey.primary(skipIntroEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -1206,45 +1206,45 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadAutoSkipSegmentTypes(): Set<String>? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(autoSkipSegmentTypesKey)
++            val key = ProfileScopedKey.primary(autoSkipSegmentTypesKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getStringSet(key, emptySet())?.toSet() else null
+         }
+ 
+     actual fun saveAutoSkipSegmentTypes(types: Set<String>) {
+-        preferences?.edit()?.putStringSet(ProfileScopedKey.of(autoSkipSegmentTypesKey), types)?.apply()
++        preferences?.edit()?.putStringSet(ProfileScopedKey.primary(autoSkipSegmentTypesKey), types)?.apply()
+     }
+ 
+     actual fun loadAutoSkipMovieCredits(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(autoSkipMovieCreditsKey)
++            val key = ProfileScopedKey.primary(autoSkipMovieCreditsKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveAutoSkipMovieCredits(enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(autoSkipMovieCreditsKey), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(autoSkipMovieCreditsKey), enabled)?.apply()
+     }
+ 
+     actual fun loadAutoSkipPostCredits(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(autoSkipPostCreditsKey)
++            val key = ProfileScopedKey.primary(autoSkipPostCreditsKey)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, false) else null
+         }
+ 
+     actual fun saveAutoSkipPostCredits(enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(autoSkipPostCreditsKey), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(autoSkipPostCreditsKey), enabled)?.apply()
+     }
+ 
+ 
+     actual fun saveSkipIntroEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(skipIntroEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(skipIntroEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadAnimeSkipEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(animeSkipEnabledKey)
++            val key = ProfileScopedKey.primary(animeSkipEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1255,33 +1255,33 @@ actual object PlayerSettingsStorage {
+     actual fun saveAnimeSkipEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(animeSkipEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(animeSkipEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadAnimeSkipClientId(): String? =
+-        preferences?.getString(ProfileScopedKey.of(animeSkipClientIdKey), null)
++        preferences?.getString(ProfileScopedKey.primary(animeSkipClientIdKey), null)
+ 
+     actual fun saveAnimeSkipClientId(clientId: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(animeSkipClientIdKey), clientId)
++            ?.putString(ProfileScopedKey.primary(animeSkipClientIdKey), clientId)
+             ?.apply()
+     }
+ 
+     actual fun loadIntroDbApiKey(): String? =
+-        preferences?.getString(ProfileScopedKey.of(introDbApiKeyKey), null)
++        preferences?.getString(ProfileScopedKey.primary(introDbApiKeyKey), null)
+ 
+     actual fun saveIntroDbApiKey(apiKey: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(introDbApiKeyKey), apiKey)
++            ?.putString(ProfileScopedKey.primary(introDbApiKeyKey), apiKey)
+             ?.apply()
+     }
+ 
+     actual fun loadIntroSubmitEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(introSubmitEnabledKey)
++            val key = ProfileScopedKey.primary(introSubmitEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1292,13 +1292,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveIntroSubmitEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(introSubmitEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(introSubmitEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayNextEpisodeEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayNextEpisodeEnabledKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayNextEpisodeEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1309,13 +1309,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayNextEpisodeEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(streamAutoPlayNextEpisodeEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(streamAutoPlayNextEpisodeEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayNextEpisodeFallbackEnabled(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayNextEpisodeFallbackEnabledKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayNextEpisodeFallbackEnabledKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -1326,13 +1326,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayNextEpisodeFallbackEnabled(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(streamAutoPlayNextEpisodeFallbackEnabledKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(streamAutoPlayNextEpisodeFallbackEnabledKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayPreferBingeGroup(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayPreferBingeGroupKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayPreferBingeGroupKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, true)
+             } else {
+@@ -1343,13 +1343,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayPreferBingeGroup(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(streamAutoPlayPreferBingeGroupKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(streamAutoPlayPreferBingeGroupKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadStreamAutoPlayReuseBingeGroup(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(streamAutoPlayReuseBingeGroupKey)
++            val key = ProfileScopedKey.primary(streamAutoPlayReuseBingeGroupKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1360,23 +1360,23 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayReuseBingeGroup(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(streamAutoPlayReuseBingeGroupKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(streamAutoPlayReuseBingeGroupKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadNextEpisodeThresholdMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(nextEpisodeThresholdModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(nextEpisodeThresholdModeKey), null)
+ 
+     actual fun saveNextEpisodeThresholdMode(mode: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(nextEpisodeThresholdModeKey), mode)
++            ?.putString(ProfileScopedKey.primary(nextEpisodeThresholdModeKey), mode)
+             ?.apply()
+     }
+ 
+     actual fun loadNextEpisodeThresholdPercent(): Float? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(nextEpisodeThresholdPercentKey)
++            val key = ProfileScopedKey.primary(nextEpisodeThresholdPercentKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getFloat(key, 99f)
+             } else {
+@@ -1387,13 +1387,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveNextEpisodeThresholdPercent(percent: Float) {
+         preferences
+             ?.edit()
+-            ?.putFloat(ProfileScopedKey.of(nextEpisodeThresholdPercentKey), percent)
++            ?.putFloat(ProfileScopedKey.primary(nextEpisodeThresholdPercentKey), percent)
+             ?.apply()
+     }
+ 
+     actual fun loadNextEpisodeThresholdMinutesBeforeEnd(): Float? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(nextEpisodeThresholdMinutesBeforeEndKey)
++            val key = ProfileScopedKey.primary(nextEpisodeThresholdMinutesBeforeEndKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getFloat(key, 2f)
+             } else {
+@@ -1404,13 +1404,13 @@ actual object PlayerSettingsStorage {
+     actual fun saveNextEpisodeThresholdMinutesBeforeEnd(minutes: Float) {
+         preferences
+             ?.edit()
+-            ?.putFloat(ProfileScopedKey.of(nextEpisodeThresholdMinutesBeforeEndKey), minutes)
++            ?.putFloat(ProfileScopedKey.primary(nextEpisodeThresholdMinutesBeforeEndKey), minutes)
+             ?.apply()
+     }
+ 
+     actual fun loadPreloadNextEpisodeSources(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(preloadNextEpisodeSourcesKey)
++            val key = ProfileScopedKey.primary(preloadNextEpisodeSourcesKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else null
+@@ -1419,13 +1419,13 @@ actual object PlayerSettingsStorage {
+     actual fun savePreloadNextEpisodeSources(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(preloadNextEpisodeSourcesKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(preloadNextEpisodeSourcesKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadUseLibass(): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(useLibassKey)
++            val key = ProfileScopedKey.primary(useLibassKey)
+             if (sharedPreferences.contains(key)) {
+                 sharedPreferences.getBoolean(key, false)
+             } else {
+@@ -1436,100 +1436,100 @@ actual object PlayerSettingsStorage {
+     actual fun saveUseLibass(enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(useLibassKey), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(useLibassKey), enabled)
+             ?.apply()
+     }
+ 
+     actual fun loadLibassRenderType(): String? =
+-        preferences?.getString(ProfileScopedKey.of(libassRenderTypeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(libassRenderTypeKey), null)
+ 
+     actual fun saveLibassRenderType(renderType: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(libassRenderTypeKey), renderType)
++            ?.putString(ProfileScopedKey.primary(libassRenderTypeKey), renderType)
+             ?.apply()
+     }
+ 
+     actual fun loadLibassRenderScale(): String? =
+-        preferences?.getString(ProfileScopedKey.of(libassRenderScaleKey), null)
++        preferences?.getString(ProfileScopedKey.primary(libassRenderScaleKey), null)
+ 
+     actual fun saveLibassRenderScale(scale: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(libassRenderScaleKey), scale)
++            ?.putString(ProfileScopedKey.primary(libassRenderScaleKey), scale)
+             ?.apply()
+     }
+ 
+     actual fun loadLibassRenderMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(libassRenderModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(libassRenderModeKey), null)
+ 
+     actual fun saveLibassRenderMode(mode: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(libassRenderModeKey), mode)
++            ?.putString(ProfileScopedKey.primary(libassRenderModeKey), mode)
+             ?.apply()
+     }
+ 
+     actual fun loadIosVideoOutputPreset(): String? =
+-        preferences?.getString(ProfileScopedKey.of(iosVideoOutputPresetKey), null)
++        preferences?.getString(ProfileScopedKey.primary(iosVideoOutputPresetKey), null)
+ 
+     actual fun saveIosVideoOutputPreset(preset: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(iosVideoOutputPresetKey), preset)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(iosVideoOutputPresetKey), preset)?.apply()
+     }
+ 
+     actual fun loadIosToneMappingMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(iosToneMappingModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(iosToneMappingModeKey), null)
+ 
+     actual fun saveIosToneMappingMode(mode: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(iosToneMappingModeKey), mode)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(iosToneMappingModeKey), mode)?.apply()
+     }
+ 
+     actual fun loadIosTargetPrimaries(): String? =
+-        preferences?.getString(ProfileScopedKey.of(iosTargetPrimariesKey), null)
++        preferences?.getString(ProfileScopedKey.primary(iosTargetPrimariesKey), null)
+ 
+     actual fun saveIosTargetPrimaries(primaries: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(iosTargetPrimariesKey), primaries)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(iosTargetPrimariesKey), primaries)?.apply()
+     }
+ 
+     actual fun loadIosTargetTransfer(): String? =
+-        preferences?.getString(ProfileScopedKey.of(iosTargetTransferKey), null)
++        preferences?.getString(ProfileScopedKey.primary(iosTargetTransferKey), null)
+ 
+     actual fun saveIosTargetTransfer(transfer: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(iosTargetTransferKey), transfer)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(iosTargetTransferKey), transfer)?.apply()
+     }
+ 
+     actual fun loadIosHardwareDecoderMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(iosHardwareDecoderModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(iosHardwareDecoderModeKey), null)
+ 
+     actual fun saveIosHardwareDecoderMode(mode: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(iosHardwareDecoderModeKey), mode)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(iosHardwareDecoderModeKey), mode)?.apply()
+     }
+ 
+     actual fun loadIosAudioOutputMode(): String? =
+-        preferences?.getString(ProfileScopedKey.of(iosAudioOutputModeKey), null)
++        preferences?.getString(ProfileScopedKey.primary(iosAudioOutputModeKey), null)
+ 
+     actual fun saveIosAudioOutputMode(mode: String) {
+-        preferences?.edit()?.putString(ProfileScopedKey.of(iosAudioOutputModeKey), mode)?.apply()
++        preferences?.edit()?.putString(ProfileScopedKey.primary(iosAudioOutputModeKey), mode)?.apply()
+     }
+ 
+     private fun loadIosBoolean(keyBase: String, defaultValue: Boolean): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(keyBase)
++            val key = ProfileScopedKey.primary(keyBase)
+             if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, defaultValue) else null
+         }
+ 
+     private fun saveIosBoolean(keyBase: String, enabled: Boolean) {
+-        preferences?.edit()?.putBoolean(ProfileScopedKey.of(keyBase), enabled)?.apply()
++        preferences?.edit()?.putBoolean(ProfileScopedKey.primary(keyBase), enabled)?.apply()
+     }
+ 
+     private fun loadIosInt(keyBase: String): Int? =
+         preferences?.let { sharedPreferences ->
+-            val key = ProfileScopedKey.of(keyBase)
++            val key = ProfileScopedKey.primary(keyBase)
+             if (sharedPreferences.contains(key)) sharedPreferences.getInt(key, 0) else null
+         }
+ 
+     private fun saveIosInt(keyBase: String, value: Int) {
+-        preferences?.edit()?.putInt(ProfileScopedKey.of(keyBase), value)?.apply()
++        preferences?.edit()?.putInt(ProfileScopedKey.primary(keyBase), value)?.apply()
+     }
+ 
+     actual fun loadIosExtendedDynamicRangeEnabled(): Boolean? =
+@@ -1693,7 +1693,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         preferences?.edit()?.apply {
+-            syncKeys.forEach { remove(ProfileScopedKey.of(it)) }
++            syncKeys.forEach { remove(ProfileScopedKey.primary(it)) }
+         }?.apply()
+ 
+         payload.decodeSyncBoolean(showLoadingOverlayKey)?.let(::saveShowLoadingOverlay)
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt
 index e1d96f4..1c193d6 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.android.kt
@@ -420,6 +1957,120 @@ index e1d96f4..1c193d6 100644
          }?.apply()
  
          payload.decodeSyncString(selectedThemeKey)?.let(::saveSelectedTheme)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.android.kt
+index 4b488b9..f335ef3 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.android.kt
+@@ -76,28 +76,28 @@ actual object StreamBadgeSettingsStorage {
+     }
+ 
+     actual fun loadLegacyDebridStreamBadgeRules(): String? =
+-        legacyDebridPreferences?.getString(ProfileScopedKey.of(legacyDebridStreamBadgeRulesKey), null)
++        legacyDebridPreferences?.getString(ProfileScopedKey.primary(legacyDebridStreamBadgeRulesKey), null)
+ 
+     actual fun clearLegacyDebridStreamBadgeRules() {
+         legacyDebridPreferences
+             ?.edit()
+-            ?.remove(ProfileScopedKey.of(legacyDebridStreamBadgeRulesKey))
++            ?.remove(ProfileScopedKey.primary(legacyDebridStreamBadgeRulesKey))
+             ?.apply()
+     }
+ 
+     private fun loadString(key: String): String? =
+-        preferences?.getString(ProfileScopedKey.of(key), null)
++        preferences?.getString(ProfileScopedKey.primary(key), null)
+ 
+     private fun saveString(key: String, value: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(key), value)
++            ?.putString(ProfileScopedKey.primary(key), value)
+             ?.apply()
+     }
+ 
+     private fun loadBoolean(key: String): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val scopedKey = ProfileScopedKey.of(key)
++            val scopedKey = ProfileScopedKey.primary(key)
+             if (sharedPreferences.contains(scopedKey)) {
+                 sharedPreferences.getBoolean(scopedKey, false)
+             } else {
+@@ -108,7 +108,7 @@ actual object StreamBadgeSettingsStorage {
+     private fun saveBoolean(key: String, enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(key), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(key), enabled)
+             ?.apply()
+     }
+ 
+@@ -123,7 +123,7 @@ actual object StreamBadgeSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         preferences?.edit()?.apply {
+-            syncKeys.forEach { remove(ProfileScopedKey.of(it)) }
++            syncKeys.forEach { remove(ProfileScopedKey.primary(it)) }
+         }?.apply()
+ 
+         payload.decodeSyncString(streamBadgeRulesKey)?.let(::saveStreamBadgeRules)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.android.kt
+index ff5b851..c9995c0 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.android.kt
+@@ -56,22 +56,22 @@ actual object TmdbSettingsStorage {
+     }
+ 
+     actual fun loadApiKey(): String? =
+-        preferences?.getString(ProfileScopedKey.of(apiKeyKey), null)
++        preferences?.getString(ProfileScopedKey.primary(apiKeyKey), null)
+ 
+     actual fun saveApiKey(apiKey: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(apiKeyKey), apiKey)
++            ?.putString(ProfileScopedKey.primary(apiKeyKey), apiKey)
+             ?.apply()
+     }
+ 
+     actual fun loadLanguage(): String? =
+-        preferences?.getString(ProfileScopedKey.of(languageKey), null)
++        preferences?.getString(ProfileScopedKey.primary(languageKey), null)
+ 
+     actual fun saveLanguage(language: String) {
+         preferences
+             ?.edit()
+-            ?.putString(ProfileScopedKey.of(languageKey), language)
++            ?.putString(ProfileScopedKey.primary(languageKey), language)
+             ?.apply()
+     }
+ 
+@@ -143,7 +143,7 @@ actual object TmdbSettingsStorage {
+ 
+     private fun loadBoolean(key: String): Boolean? =
+         preferences?.let { sharedPreferences ->
+-            val scopedKey = ProfileScopedKey.of(key)
++            val scopedKey = ProfileScopedKey.primary(key)
+             if (sharedPreferences.contains(scopedKey)) {
+                 sharedPreferences.getBoolean(scopedKey, false)
+             } else {
+@@ -154,7 +154,7 @@ actual object TmdbSettingsStorage {
+     private fun saveBoolean(key: String, enabled: Boolean) {
+         preferences
+             ?.edit()
+-            ?.putBoolean(ProfileScopedKey.of(key), enabled)
++            ?.putBoolean(ProfileScopedKey.primary(key), enabled)
+             ?.apply()
+     }
+ 
+@@ -176,7 +176,7 @@ actual object TmdbSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         preferences?.edit()?.apply {
+-            syncKeys.forEach { remove(ProfileScopedKey.of(it)) }
++            syncKeys.forEach { remove(ProfileScopedKey.primary(it)) }
+         }?.apply()
+ 
+         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
 diff --git a/composeApp/src/androidMain/res/drawable-nodpi/ic_splash_logo.webp b/composeApp/src/androidMain/res/drawable-nodpi/ic_splash_logo.webp
 index b5230128f7bcbb162c5ee89e30cad7d304fd0966..c6dbf0a417e11c633c40f38f03fc71905d7f0f2c 100644
 GIT binary patch
@@ -118385,6 +120036,48 @@ index 7fdb1ea..f4850e2 100644
  private const val DEFAULT_LIBRARY_OTHER_TITLE = "Other"
  
  internal fun localLibraryListTab(): TrackingLibraryTab =
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryScreen.kt
+index 376584a..56a534b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryScreen.kt
+@@ -116,10 +116,36 @@ fun LibraryScreen(
+     onDownloadsClick: (() -> Unit)? = null,
+     disintegrationRequest: DisintegrationRequest<String>? = null,
+ ) {
+-    val uiState by remember {
++    val rawLibraryUiState by remember {
+         LibraryRepository.ensureLoaded()
+         LibraryRepository.uiState
+     }.collectAsStateWithLifecycle()
++    // Forbidden Vid: on a kids profile the Library only shows titles allowed for its age level.
++    val uiState by androidx.compose.runtime.produceState(
++        initialValue = if (com.nuvio.app.features.kids.KidsContentFilter.isActive()) {
++            rawLibraryUiState.copy(items = emptyList(), sections = emptyList())
++        } else {
++            rawLibraryUiState
++        },
++        rawLibraryUiState,
++    ) {
++        val state = rawLibraryUiState
++        value = if (!com.nuvio.app.features.kids.KidsContentFilter.isActive()) {
++            state
++        } else {
++            val allowed = state.items
++                .filter { item ->
++                    com.nuvio.app.features.kids.KidsContentFilter.isAllowed(item.id, item.type, null, item.genres)
++                }
++                .mapTo(mutableSetOf()) { "${it.type}:${it.id}" }
++            state.copy(
++                items = state.items.filter { "${it.type}:${it.id}" in allowed },
++                sections = state.sections
++                    .map { section -> section.copy(items = section.items.filter { "${it.type}:${it.id}" in allowed }) }
++                    .filter { it.items.isNotEmpty() },
++            )
++        }
++    }
+     val libraryPosterPattern by remember {
+         CustomPosterUrlRepository.ensureLoaded()
+         CustomPosterUrlRepository.pattern
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/party/PartyRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/party/PartyRepository.kt
 index 9f12d36..0d2d4f9 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/party/PartyRepository.kt
@@ -118933,6 +120626,61 @@ index fa5ed99..9a83049 100644
 +        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
      }
  }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.ios.kt
+index bc68c7e..b92b147 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/debrid/DebridSettingsStorage.ios.kt
+@@ -158,7 +158,7 @@ actual object DebridSettingsStorage {
+ 
+     private fun loadBoolean(key: String): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val scopedKey = ProfileScopedKey.of(key)
++        val scopedKey = ProfileScopedKey.primary(key)
+         return if (defaults.objectForKey(scopedKey) != null) {
+             defaults.boolForKey(scopedKey)
+         } else {
+@@ -167,12 +167,12 @@ actual object DebridSettingsStorage {
+     }
+ 
+     private fun saveBoolean(key: String, enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     private fun loadInt(key: String): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val scopedKey = ProfileScopedKey.of(key)
++        val scopedKey = ProfileScopedKey.primary(key)
+         return if (defaults.objectForKey(scopedKey) != null) {
+             defaults.integerForKey(scopedKey).toInt()
+         } else {
+@@ -181,14 +181,14 @@ actual object DebridSettingsStorage {
+     }
+ 
+     private fun saveInt(key: String, value: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(value.toLong(), forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setInteger(value.toLong(), forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     private fun loadString(key: String): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(key))
+ 
+     private fun saveString(key: String, value: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     actual fun exportToSyncPayload(): JsonObject = buildJsonObject {
+@@ -214,7 +214,7 @@ actual object DebridSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         syncKeys().forEach { key ->
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(key))
+         }
+ 
+         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
 diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt
 index 379562f..34398f5 100644
 --- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/MetaScreenSettingsStorage.ios.kt
@@ -119000,6 +120748,1070 @@ index aeeef6f..cb21394 100644
 +        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.primary(payloadKey))
      }
  }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.ios.kt
+index 4a8ad50..bc8f31c 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/mdblist/MdbListSettingsStorage.ios.kt
+@@ -43,10 +43,10 @@ actual object MdbListSettingsStorage {
+     }
+ 
+     actual fun loadApiKey(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(apiKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(apiKey))
+ 
+     actual fun saveApiKey(apiKey: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.of(this.apiKey))
++        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.primary(this.apiKey))
+     }
+ 
+     actual fun loadUseImdb(): Boolean? = loadBoolean(useImdbKey)
+@@ -105,7 +105,7 @@ actual object MdbListSettingsStorage {
+ 
+     private fun loadBoolean(key: String): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val scopedKey = ProfileScopedKey.of(key)
++        val scopedKey = ProfileScopedKey.primary(key)
+         return if (defaults.objectForKey(scopedKey) != null) {
+             defaults.boolForKey(scopedKey)
+         } else {
+@@ -114,7 +114,7 @@ actual object MdbListSettingsStorage {
+     }
+ 
+     private fun saveBoolean(key: String, enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     actual fun exportToSyncPayload(): JsonObject = buildJsonObject {
+@@ -133,7 +133,7 @@ actual object MdbListSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         syncKeys.forEach { key ->
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(key))
+         }
+ 
+         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.ios.kt
+index 36035e0..4875fbb 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/PlayerSettingsStorage.ios.kt
+@@ -222,37 +222,37 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadPlaybackBrightness(): Float? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(playbackBrightnessKey)
++        val key = ProfileScopedKey.primary(playbackBrightnessKey)
+         return if (defaults.objectForKey(key) != null) defaults.floatForKey(key) else null
+     }
+ 
+     actual fun savePlaybackBrightness(level: Float) {
+-        NSUserDefaults.standardUserDefaults.setFloat(level, forKey = ProfileScopedKey.of(playbackBrightnessKey))
++        NSUserDefaults.standardUserDefaults.setFloat(level, forKey = ProfileScopedKey.primary(playbackBrightnessKey))
+     }
+ 
+     private fun loadBoolean(keyBase: String): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(keyBase)
++        val key = ProfileScopedKey.primary(keyBase)
+         return if (defaults.objectForKey(key) != null) defaults.boolForKey(key) else null
+     }
+ 
+     private fun saveBoolean(keyBase: String, enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(keyBase))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(keyBase))
+     }
+ 
+     private fun loadInt(keyBase: String): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(keyBase)
++        val key = ProfileScopedKey.primary(keyBase)
+         return if (defaults.objectForKey(key) != null) defaults.integerForKey(key).toInt() else null
+     }
+ 
+     private fun saveInt(keyBase: String, value: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(value.toLong(), forKey = ProfileScopedKey.of(keyBase))
++        NSUserDefaults.standardUserDefaults.setInteger(value.toLong(), forKey = ProfileScopedKey.primary(keyBase))
+     }
+ 
+     actual fun loadShowLoadingOverlay(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(showLoadingOverlayKey)
++        val key = ProfileScopedKey.primary(showLoadingOverlayKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -261,7 +261,7 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveShowLoadingOverlay(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(showLoadingOverlayKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(showLoadingOverlayKey))
+     }
+ 
+     actual fun loadShowPlayerLoadingStatus(): Boolean? = loadBoolean(showPlayerLoadingStatusKey)
+@@ -272,7 +272,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadPauseOverlayEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(pauseOverlayEnabledKey)
++        val key = ProfileScopedKey.primary(pauseOverlayEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -281,12 +281,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun savePauseOverlayEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(pauseOverlayEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(pauseOverlayEnabledKey))
+     }
+ 
+     actual fun loadUseLegacyPlayerLayout(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(useLegacyPlayerLayoutKey)
++        val key = ProfileScopedKey.primary(useLegacyPlayerLayoutKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -295,12 +295,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveUseLegacyPlayerLayout(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(useLegacyPlayerLayoutKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(useLegacyPlayerLayoutKey))
+     }
+ 
+     actual fun loadShowParentalGuide(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(showParentalGuideKey)
++        val key = ProfileScopedKey.primary(showParentalGuideKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -309,22 +309,22 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveShowParentalGuide(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(showParentalGuideKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(showParentalGuideKey))
+     }
+ 
+     actual fun loadResizeMode(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(resizeModeKey)
++        val key = ProfileScopedKey.primary(resizeModeKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveResizeMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(resizeModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(resizeModeKey))
+     }
+ 
+     actual fun loadHoldToSpeedEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(holdToSpeedEnabledKey)
++        val key = ProfileScopedKey.primary(holdToSpeedEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -333,12 +333,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveHoldToSpeedEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(holdToSpeedEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(holdToSpeedEnabledKey))
+     }
+ 
+     actual fun loadHoldToSpeedValue(): Float? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(holdToSpeedValueKey)
++        val key = ProfileScopedKey.primary(holdToSpeedValueKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.floatForKey(key)
+         } else {
+@@ -347,7 +347,7 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveHoldToSpeedValue(speed: Float) {
+-        NSUserDefaults.standardUserDefaults.setFloat(speed, forKey = ProfileScopedKey.of(holdToSpeedValueKey))
++        NSUserDefaults.standardUserDefaults.setFloat(speed, forKey = ProfileScopedKey.primary(holdToSpeedValueKey))
+     }
+ 
+     actual fun loadTouchGesturesEnabled(): Boolean? = loadBoolean(touchGesturesEnabledKey)
+@@ -358,7 +358,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadExternalPlayerEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(externalPlayerEnabledKey)
++        val key = ProfileScopedKey.primary(externalPlayerEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -367,12 +367,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveExternalPlayerEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(externalPlayerEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(externalPlayerEnabledKey))
+     }
+ 
+     actual fun loadExternalPlayerForwardSubtitles(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(externalPlayerForwardSubtitlesKey)
++        val key = ProfileScopedKey.primary(externalPlayerForwardSubtitlesKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -381,12 +381,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveExternalPlayerForwardSubtitles(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(externalPlayerForwardSubtitlesKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(externalPlayerForwardSubtitlesKey))
+     }
+ 
+     actual fun loadExternalPlayerSendSkipSegments(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(externalPlayerSendSkipSegmentsKey)
++        val key = ProfileScopedKey.primary(externalPlayerSendSkipSegmentsKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -395,18 +395,18 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveExternalPlayerSendSkipSegments(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(externalPlayerSendSkipSegmentsKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(externalPlayerSendSkipSegmentsKey))
+     }
+ 
+     actual fun loadExternalPlayerId(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(externalPlayerIdKey)
++        val key = ProfileScopedKey.primary(externalPlayerIdKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveExternalPlayerId(playerId: String?) {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(externalPlayerIdKey)
++        val key = ProfileScopedKey.primary(externalPlayerIdKey)
+         if (playerId.isNullOrBlank()) {
+             defaults.removeObjectForKey(key)
+         } else {
+@@ -416,23 +416,23 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadPreferredAudioLanguage(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(preferredAudioLanguageKey)
++        val key = ProfileScopedKey.primary(preferredAudioLanguageKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun savePreferredAudioLanguage(language: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.of(preferredAudioLanguageKey))
++        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.primary(preferredAudioLanguageKey))
+     }
+ 
+     actual fun loadSecondaryPreferredAudioLanguage(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(secondaryPreferredAudioLanguageKey)
++        val key = ProfileScopedKey.primary(secondaryPreferredAudioLanguageKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveSecondaryPreferredAudioLanguage(language: String?) {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(secondaryPreferredAudioLanguageKey)
++        val key = ProfileScopedKey.primary(secondaryPreferredAudioLanguageKey)
+         if (language.isNullOrBlank()) {
+             defaults.removeObjectForKey(key)
+         } else {
+@@ -442,23 +442,23 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadPreferredSubtitleLanguage(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(preferredSubtitleLanguageKey)
++        val key = ProfileScopedKey.primary(preferredSubtitleLanguageKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun savePreferredSubtitleLanguage(language: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.of(preferredSubtitleLanguageKey))
++        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.primary(preferredSubtitleLanguageKey))
+     }
+ 
+     actual fun loadSecondaryPreferredSubtitleLanguage(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(secondaryPreferredSubtitleLanguageKey)
++        val key = ProfileScopedKey.primary(secondaryPreferredSubtitleLanguageKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveSecondaryPreferredSubtitleLanguage(language: String?) {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(secondaryPreferredSubtitleLanguageKey)
++        val key = ProfileScopedKey.primary(secondaryPreferredSubtitleLanguageKey)
+         if (language.isNullOrBlank()) {
+             defaults.removeObjectForKey(key)
+         } else {
+@@ -468,44 +468,44 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadSubtitleTextColor(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(subtitleTextColorKey)
++        val key = ProfileScopedKey.primary(subtitleTextColorKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveSubtitleTextColor(colorHex: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(colorHex, forKey = ProfileScopedKey.of(subtitleTextColorKey))
++        NSUserDefaults.standardUserDefaults.setObject(colorHex, forKey = ProfileScopedKey.primary(subtitleTextColorKey))
+     }
+ 
+     actual fun loadSubtitleAppearance(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(subtitleAppearanceKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(subtitleAppearanceKey))
+ 
+     actual fun saveSubtitleAppearance(value: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.of(subtitleAppearanceKey))
++        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.primary(subtitleAppearanceKey))
+     }
+ 
+     actual fun loadSubtitleBackgroundColor(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(subtitleBackgroundColorKey)
++        val key = ProfileScopedKey.primary(subtitleBackgroundColorKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveSubtitleBackgroundColor(colorHex: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(colorHex, forKey = ProfileScopedKey.of(subtitleBackgroundColorKey))
++        NSUserDefaults.standardUserDefaults.setObject(colorHex, forKey = ProfileScopedKey.primary(subtitleBackgroundColorKey))
+     }
+ 
+     actual fun loadSubtitleOutlineColor(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(subtitleOutlineColorKey)
++        val key = ProfileScopedKey.primary(subtitleOutlineColorKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveSubtitleOutlineColor(colorHex: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(colorHex, forKey = ProfileScopedKey.of(subtitleOutlineColorKey))
++        NSUserDefaults.standardUserDefaults.setObject(colorHex, forKey = ProfileScopedKey.primary(subtitleOutlineColorKey))
+     }
+ 
+     actual fun loadSubtitleOutlineEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(subtitleOutlineEnabledKey)
++        val key = ProfileScopedKey.primary(subtitleOutlineEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -514,7 +514,7 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveSubtitleOutlineEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(subtitleOutlineEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(subtitleOutlineEnabledKey))
+     }
+ 
+     actual fun loadSubtitleOutlineWidth(): Int? = loadInt(subtitleOutlineWidthKey)
+@@ -531,7 +531,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadSubtitleFontSizeSp(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(subtitleFontSizeSpKey)
++        val key = ProfileScopedKey.primary(subtitleFontSizeSpKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -540,12 +540,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveSubtitleFontSizeSp(fontSizeSp: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(fontSizeSp.toLong(), forKey = ProfileScopedKey.of(subtitleFontSizeSpKey))
++        NSUserDefaults.standardUserDefaults.setInteger(fontSizeSp.toLong(), forKey = ProfileScopedKey.primary(subtitleFontSizeSpKey))
+     }
+ 
+     actual fun loadSubtitleBottomOffset(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(subtitleBottomOffsetKey)
++        val key = ProfileScopedKey.primary(subtitleBottomOffsetKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -554,7 +554,7 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveSubtitleBottomOffset(bottomOffset: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(bottomOffset.toLong(), forKey = ProfileScopedKey.of(subtitleBottomOffsetKey))
++        NSUserDefaults.standardUserDefaults.setInteger(bottomOffset.toLong(), forKey = ProfileScopedKey.primary(subtitleBottomOffsetKey))
+     }
+ 
+     actual fun loadSubtitleStripSdh(): Boolean? = loadBoolean(subtitleStripSdhKey)
+@@ -577,7 +577,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadStreamReuseLastLinkEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamReuseLastLinkEnabledKey)
++        val key = ProfileScopedKey.primary(streamReuseLastLinkEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -586,12 +586,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamReuseLastLinkEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(streamReuseLastLinkEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(streamReuseLastLinkEnabledKey))
+     }
+ 
+     actual fun loadStreamReuseLastLinkCacheHours(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamReuseLastLinkCacheHoursKey)
++        val key = ProfileScopedKey.primary(streamReuseLastLinkCacheHoursKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -600,14 +600,14 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamReuseLastLinkCacheHours(hours: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(hours.toLong(), forKey = ProfileScopedKey.of(streamReuseLastLinkCacheHoursKey))
++        NSUserDefaults.standardUserDefaults.setInteger(hours.toLong(), forKey = ProfileScopedKey.primary(streamReuseLastLinkCacheHoursKey))
+     }
+ 
+     actual fun loadAndroidPlaybackEngine(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(androidPlaybackEngineKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(androidPlaybackEngineKey))
+ 
+     actual fun saveAndroidPlaybackEngine(engine: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(engine, forKey = ProfileScopedKey.of(androidPlaybackEngineKey))
++        NSUserDefaults.standardUserDefaults.setObject(engine, forKey = ProfileScopedKey.primary(androidPlaybackEngineKey))
+     }
+ 
+     actual fun loadAutoSwitchPlaybackEngineOnError(): Boolean? = loadBoolean(autoSwitchPlaybackEngineOnErrorKey)
+@@ -624,7 +624,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadStreamAutoPlayFallbackMaxSources(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayFallbackMaxSourcesKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayFallbackMaxSourcesKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -633,12 +633,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamAutoPlayFallbackMaxSources(count: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(count.toLong(), forKey = ProfileScopedKey.of(streamAutoPlayFallbackMaxSourcesKey))
++        NSUserDefaults.standardUserDefaults.setInteger(count.toLong(), forKey = ProfileScopedKey.primary(streamAutoPlayFallbackMaxSourcesKey))
+     }
+ 
+     actual fun loadStreamAutoPlayFallbackStartupTimeoutSeconds(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayFallbackStartupTimeoutSecondsKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayFallbackStartupTimeoutSecondsKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -649,20 +649,20 @@ actual object PlayerSettingsStorage {
+     actual fun saveStreamAutoPlayFallbackStartupTimeoutSeconds(seconds: Int) {
+         NSUserDefaults.standardUserDefaults.setInteger(
+             seconds.toLong(),
+-            forKey = ProfileScopedKey.of(streamAutoPlayFallbackStartupTimeoutSecondsKey),
++            forKey = ProfileScopedKey.primary(streamAutoPlayFallbackStartupTimeoutSecondsKey),
+         )
+     }
+ 
+     actual fun loadAndroidLibmpvVideoOutput(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(androidLibmpvVideoOutputKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(androidLibmpvVideoOutputKey))
+ 
+     actual fun saveAndroidLibmpvVideoOutput(output: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(output, forKey = ProfileScopedKey.of(androidLibmpvVideoOutputKey))
++        NSUserDefaults.standardUserDefaults.setObject(output, forKey = ProfileScopedKey.primary(androidLibmpvVideoOutputKey))
+     }
+ 
+     actual fun loadAndroidLibmpvHardwareDecodingEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(androidLibmpvHardwareDecodingEnabledKey)
++        val key = ProfileScopedKey.primary(androidLibmpvHardwareDecodingEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -671,12 +671,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveAndroidLibmpvHardwareDecodingEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(androidLibmpvHardwareDecodingEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(androidLibmpvHardwareDecodingEnabledKey))
+     }
+ 
+     actual fun loadAndroidLibmpvYuv420pEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(androidLibmpvYuv420pEnabledKey)
++        val key = ProfileScopedKey.primary(androidLibmpvYuv420pEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -686,7 +686,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadAndroidExoChaptersEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(androidExoChaptersEnabledKey)
++        val key = ProfileScopedKey.primary(androidExoChaptersEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -695,16 +695,16 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveAndroidLibmpvYuv420pEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(androidLibmpvYuv420pEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(androidLibmpvYuv420pEnabledKey))
+     }
+ 
+     actual fun saveAndroidExoChaptersEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(androidExoChaptersEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(androidExoChaptersEnabledKey))
+     }
+ 
+     actual fun loadChapterTitleEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(chapterTitleEnabledKey)
++        val key = ProfileScopedKey.primary(chapterTitleEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -713,12 +713,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveChapterTitleEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(chapterTitleEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(chapterTitleEnabledKey))
+     }
+ 
+     actual fun loadRememberAudioDelayPerDevice(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(rememberAudioDelayPerDeviceKey)
++        val key = ProfileScopedKey.primary(rememberAudioDelayPerDeviceKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -727,12 +727,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveRememberAudioDelayPerDevice(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(rememberAudioDelayPerDeviceKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(rememberAudioDelayPerDeviceKey))
+     }
+ 
+     actual fun loadPersistAudioAmplification(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(persistAudioAmplificationKey)
++        val key = ProfileScopedKey.primary(persistAudioAmplificationKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -741,12 +741,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun savePersistAudioAmplification(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(persistAudioAmplificationKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(persistAudioAmplificationKey))
+     }
+ 
+     actual fun loadAudioAmplificationDb(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(audioAmplificationDbKey)
++        val key = ProfileScopedKey.primary(audioAmplificationDbKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -755,12 +755,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveAudioAmplificationDb(db: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(db.toLong(), forKey = ProfileScopedKey.of(audioAmplificationDbKey))
++        NSUserDefaults.standardUserDefaults.setInteger(db.toLong(), forKey = ProfileScopedKey.primary(audioAmplificationDbKey))
+     }
+ 
+     actual fun loadDownmixEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(downmixEnabledKey)
++        val key = ProfileScopedKey.primary(downmixEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -769,19 +769,19 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveDownmixEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(downmixEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(downmixEnabledKey))
+     }
+ 
+     actual fun loadAudioOutputChannels(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(audioOutputChannelsKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(audioOutputChannelsKey))
+ 
+     actual fun saveAudioOutputChannels(value: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.of(audioOutputChannelsKey))
++        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.primary(audioOutputChannelsKey))
+     }
+ 
+     actual fun loadMaintainOriginalAudioOnDownmix(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(maintainOriginalAudioOnDownmixKey)
++        val key = ProfileScopedKey.primary(maintainOriginalAudioOnDownmixKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -790,12 +790,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveMaintainOriginalAudioOnDownmix(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(maintainOriginalAudioOnDownmixKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(maintainOriginalAudioOnDownmixKey))
+     }
+ 
+     actual fun loadCenterMixLevelDb(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(centerMixLevelDbKey)
++        val key = ProfileScopedKey.primary(centerMixLevelDbKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -804,12 +804,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveCenterMixLevelDb(db: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(db.toLong(), forKey = ProfileScopedKey.of(centerMixLevelDbKey))
++        NSUserDefaults.standardUserDefaults.setInteger(db.toLong(), forKey = ProfileScopedKey.primary(centerMixLevelDbKey))
+     }
+ 
+     actual fun loadDecoderPriority(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(decoderPriorityKey)
++        val key = ProfileScopedKey.primary(decoderPriorityKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -818,12 +818,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveDecoderPriority(priority: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(priority.toLong(), forKey = ProfileScopedKey.of(decoderPriorityKey))
++        NSUserDefaults.standardUserDefaults.setInteger(priority.toLong(), forKey = ProfileScopedKey.primary(decoderPriorityKey))
+     }
+ 
+     actual fun loadMapDV7ToHevc(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(mapDV7ToHevcKey)
++        val key = ProfileScopedKey.primary(mapDV7ToHevcKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -832,12 +832,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveMapDV7ToHevc(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(mapDV7ToHevcKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(mapDV7ToHevcKey))
+     }
+ 
+     actual fun loadTunnelingEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(tunnelingEnabledKey)
++        val key = ProfileScopedKey.primary(tunnelingEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -846,7 +846,7 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveTunnelingEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(tunnelingEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(tunnelingEnabledKey))
+     }
+ 
+     actual fun loadExoNativeMemoryEnabled(): Boolean? = loadBoolean(exoNativeMemoryEnabledKey)
+@@ -862,10 +862,10 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun loadVodCacheSizeMode(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(vodCacheSizeModeKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(vodCacheSizeModeKey))
+ 
+     actual fun saveVodCacheSizeMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(vodCacheSizeModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(vodCacheSizeModeKey))
+     }
+ 
+     actual fun loadVodCacheSizeMb(): Int? = loadInt(vodCacheSizeMbKey)
+@@ -906,61 +906,61 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadStreamAutoPlayMode(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayModeKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayModeKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveStreamAutoPlayMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(streamAutoPlayModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(streamAutoPlayModeKey))
+     }
+ 
+     actual fun loadStreamAutoPlaySource(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlaySourceKey)
++        val key = ProfileScopedKey.primary(streamAutoPlaySourceKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveStreamAutoPlaySource(source: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(source, forKey = ProfileScopedKey.of(streamAutoPlaySourceKey))
++        NSUserDefaults.standardUserDefaults.setObject(source, forKey = ProfileScopedKey.primary(streamAutoPlaySourceKey))
+     }
+ 
+     @Suppress("UNCHECKED_CAST")
+     actual fun loadStreamAutoPlaySelectedAddons(): Set<String>? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlaySelectedAddonsKey)
++        val key = ProfileScopedKey.primary(streamAutoPlaySelectedAddonsKey)
+         val array = defaults.arrayForKey(key) as? List<String> ?: return null
+         return array.toSet()
+     }
+ 
+     actual fun saveStreamAutoPlaySelectedAddons(addons: Set<String>) {
+-        NSUserDefaults.standardUserDefaults.setObject(addons.toList(), forKey = ProfileScopedKey.of(streamAutoPlaySelectedAddonsKey))
++        NSUserDefaults.standardUserDefaults.setObject(addons.toList(), forKey = ProfileScopedKey.primary(streamAutoPlaySelectedAddonsKey))
+     }
+ 
+     @Suppress("UNCHECKED_CAST")
+     actual fun loadStreamAutoPlaySelectedPlugins(): Set<String>? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlaySelectedPluginsKey)
++        val key = ProfileScopedKey.primary(streamAutoPlaySelectedPluginsKey)
+         val array = defaults.arrayForKey(key) as? List<String> ?: return null
+         return array.toSet()
+     }
+ 
+     actual fun saveStreamAutoPlaySelectedPlugins(plugins: Set<String>) {
+-        NSUserDefaults.standardUserDefaults.setObject(plugins.toList(), forKey = ProfileScopedKey.of(streamAutoPlaySelectedPluginsKey))
++        NSUserDefaults.standardUserDefaults.setObject(plugins.toList(), forKey = ProfileScopedKey.primary(streamAutoPlaySelectedPluginsKey))
+     }
+ 
+     actual fun loadStreamAutoPlayRegex(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayRegexKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayRegexKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveStreamAutoPlayRegex(regex: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(regex, forKey = ProfileScopedKey.of(streamAutoPlayRegexKey))
++        NSUserDefaults.standardUserDefaults.setObject(regex, forKey = ProfileScopedKey.primary(streamAutoPlayRegexKey))
+     }
+ 
+     actual fun loadStreamAutoPlayTimeoutSeconds(): Int? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayTimeoutSecondsKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayTimeoutSecondsKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.integerForKey(key).toInt()
+         } else {
+@@ -969,12 +969,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamAutoPlayTimeoutSeconds(seconds: Int) {
+-        NSUserDefaults.standardUserDefaults.setInteger(seconds.toLong(), forKey = ProfileScopedKey.of(streamAutoPlayTimeoutSecondsKey))
++        NSUserDefaults.standardUserDefaults.setInteger(seconds.toLong(), forKey = ProfileScopedKey.primary(streamAutoPlayTimeoutSecondsKey))
+     }
+ 
+     actual fun loadSkipIntroEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(skipIntroEnabledKey)
++        val key = ProfileScopedKey.primary(skipIntroEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -984,44 +984,44 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun loadAutoSkipSegmentTypes(): Set<String>? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(autoSkipSegmentTypesKey)
++        val key = ProfileScopedKey.primary(autoSkipSegmentTypesKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.stringArrayForKey(key)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+         } else null
+     }
+ 
+     actual fun saveAutoSkipSegmentTypes(types: Set<String>) {
+-        NSUserDefaults.standardUserDefaults.setObject(types.toList(), forKey = ProfileScopedKey.of(autoSkipSegmentTypesKey))
++        NSUserDefaults.standardUserDefaults.setObject(types.toList(), forKey = ProfileScopedKey.primary(autoSkipSegmentTypesKey))
+     }
+ 
+     actual fun loadAutoSkipMovieCredits(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(autoSkipMovieCreditsKey)
++        val key = ProfileScopedKey.primary(autoSkipMovieCreditsKey)
+         return if (defaults.objectForKey(key) != null) defaults.boolForKey(key) else null
+     }
+ 
+     actual fun saveAutoSkipMovieCredits(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(autoSkipMovieCreditsKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(autoSkipMovieCreditsKey))
+     }
+ 
+     actual fun loadAutoSkipPostCredits(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(autoSkipPostCreditsKey)
++        val key = ProfileScopedKey.primary(autoSkipPostCreditsKey)
+         return if (defaults.objectForKey(key) != null) defaults.boolForKey(key) else null
+     }
+ 
+     actual fun saveAutoSkipPostCredits(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(autoSkipPostCreditsKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(autoSkipPostCreditsKey))
+     }
+ 
+ 
+     actual fun saveSkipIntroEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(skipIntroEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(skipIntroEnabledKey))
+     }
+ 
+     actual fun loadAnimeSkipEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(animeSkipEnabledKey)
++        val key = ProfileScopedKey.primary(animeSkipEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -1030,32 +1030,32 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveAnimeSkipEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(animeSkipEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(animeSkipEnabledKey))
+     }
+ 
+     actual fun loadAnimeSkipClientId(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(animeSkipClientIdKey)
++        val key = ProfileScopedKey.primary(animeSkipClientIdKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveAnimeSkipClientId(clientId: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(clientId, forKey = ProfileScopedKey.of(animeSkipClientIdKey))
++        NSUserDefaults.standardUserDefaults.setObject(clientId, forKey = ProfileScopedKey.primary(animeSkipClientIdKey))
+     }
+ 
+     actual fun loadIntroDbApiKey(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(introDbApiKeyKey)
++        val key = ProfileScopedKey.primary(introDbApiKeyKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveIntroDbApiKey(apiKey: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.of(introDbApiKeyKey))
++        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.primary(introDbApiKeyKey))
+     }
+ 
+     actual fun loadIntroSubmitEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(introSubmitEnabledKey)
++        val key = ProfileScopedKey.primary(introSubmitEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -1064,12 +1064,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveIntroSubmitEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(introSubmitEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(introSubmitEnabledKey))
+     }
+ 
+     actual fun loadStreamAutoPlayNextEpisodeEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayNextEpisodeEnabledKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayNextEpisodeEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -1078,12 +1078,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamAutoPlayNextEpisodeEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(streamAutoPlayNextEpisodeEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(streamAutoPlayNextEpisodeEnabledKey))
+     }
+ 
+     actual fun loadStreamAutoPlayNextEpisodeFallbackEnabled(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayNextEpisodeFallbackEnabledKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayNextEpisodeFallbackEnabledKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -1092,12 +1092,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamAutoPlayNextEpisodeFallbackEnabled(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(streamAutoPlayNextEpisodeFallbackEnabledKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(streamAutoPlayNextEpisodeFallbackEnabledKey))
+     }
+ 
+     actual fun loadStreamAutoPlayPreferBingeGroup(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayPreferBingeGroupKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayPreferBingeGroupKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -1106,12 +1106,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamAutoPlayPreferBingeGroup(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(streamAutoPlayPreferBingeGroupKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(streamAutoPlayPreferBingeGroupKey))
+     }
+ 
+     actual fun loadStreamAutoPlayReuseBingeGroup(): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(streamAutoPlayReuseBingeGroupKey)
++        val key = ProfileScopedKey.primary(streamAutoPlayReuseBingeGroupKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.boolForKey(key)
+         } else {
+@@ -1120,22 +1120,22 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveStreamAutoPlayReuseBingeGroup(enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(streamAutoPlayReuseBingeGroupKey))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(streamAutoPlayReuseBingeGroupKey))
+     }
+ 
+     actual fun loadNextEpisodeThresholdMode(): String? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(nextEpisodeThresholdModeKey)
++        val key = ProfileScopedKey.primary(nextEpisodeThresholdModeKey)
+         return defaults.stringForKey(key)
+     }
+ 
+     actual fun saveNextEpisodeThresholdMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(nextEpisodeThresholdModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(nextEpisodeThresholdModeKey))
+     }
+ 
+     actual fun loadNextEpisodeThresholdPercent(): Float? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(nextEpisodeThresholdPercentKey)
++        val key = ProfileScopedKey.primary(nextEpisodeThresholdPercentKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.floatForKey(key)
+         } else {
+@@ -1144,12 +1144,12 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveNextEpisodeThresholdPercent(percent: Float) {
+-        NSUserDefaults.standardUserDefaults.setFloat(percent, forKey = ProfileScopedKey.of(nextEpisodeThresholdPercentKey))
++        NSUserDefaults.standardUserDefaults.setFloat(percent, forKey = ProfileScopedKey.primary(nextEpisodeThresholdPercentKey))
+     }
+ 
+     actual fun loadNextEpisodeThresholdMinutesBeforeEnd(): Float? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val key = ProfileScopedKey.of(nextEpisodeThresholdMinutesBeforeEndKey)
++        val key = ProfileScopedKey.primary(nextEpisodeThresholdMinutesBeforeEndKey)
+         return if (defaults.objectForKey(key) != null) {
+             defaults.floatForKey(key)
+         } else {
+@@ -1158,7 +1158,7 @@ actual object PlayerSettingsStorage {
+     }
+ 
+     actual fun saveNextEpisodeThresholdMinutesBeforeEnd(minutes: Float) {
+-        NSUserDefaults.standardUserDefaults.setFloat(minutes, forKey = ProfileScopedKey.of(nextEpisodeThresholdMinutesBeforeEndKey))
++        NSUserDefaults.standardUserDefaults.setFloat(minutes, forKey = ProfileScopedKey.primary(nextEpisodeThresholdMinutesBeforeEndKey))
+     }
+ 
+     actual fun loadPreloadNextEpisodeSources(): Boolean? = loadBoolean(preloadNextEpisodeSourcesKey)
+@@ -1184,45 +1184,45 @@ actual object PlayerSettingsStorage {
+     actual fun saveLibassRenderMode(mode: String) {}
+ 
+     actual fun loadIosVideoOutputPreset(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(iosVideoOutputPresetKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(iosVideoOutputPresetKey))
+ 
+     actual fun saveIosVideoOutputPreset(preset: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(preset, forKey = ProfileScopedKey.of(iosVideoOutputPresetKey))
++        NSUserDefaults.standardUserDefaults.setObject(preset, forKey = ProfileScopedKey.primary(iosVideoOutputPresetKey))
+     }
+ 
+     actual fun loadIosToneMappingMode(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(iosToneMappingModeKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(iosToneMappingModeKey))
+ 
+     actual fun saveIosToneMappingMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(iosToneMappingModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(iosToneMappingModeKey))
+     }
+ 
+     actual fun loadIosTargetPrimaries(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(iosTargetPrimariesKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(iosTargetPrimariesKey))
+ 
+     actual fun saveIosTargetPrimaries(primaries: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(primaries, forKey = ProfileScopedKey.of(iosTargetPrimariesKey))
++        NSUserDefaults.standardUserDefaults.setObject(primaries, forKey = ProfileScopedKey.primary(iosTargetPrimariesKey))
+     }
+ 
+     actual fun loadIosTargetTransfer(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(iosTargetTransferKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(iosTargetTransferKey))
+ 
+     actual fun saveIosTargetTransfer(transfer: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(transfer, forKey = ProfileScopedKey.of(iosTargetTransferKey))
++        NSUserDefaults.standardUserDefaults.setObject(transfer, forKey = ProfileScopedKey.primary(iosTargetTransferKey))
+     }
+ 
+     actual fun loadIosHardwareDecoderMode(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(iosHardwareDecoderModeKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(iosHardwareDecoderModeKey))
+ 
+     actual fun saveIosHardwareDecoderMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(iosHardwareDecoderModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(iosHardwareDecoderModeKey))
+     }
+ 
+     actual fun loadIosAudioOutputMode(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(iosAudioOutputModeKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(iosAudioOutputModeKey))
+ 
+     actual fun saveIosAudioOutputMode(mode: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.of(iosAudioOutputModeKey))
++        NSUserDefaults.standardUserDefaults.setObject(mode, forKey = ProfileScopedKey.primary(iosAudioOutputModeKey))
+     }
+ 
+     actual fun loadIosExtendedDynamicRangeEnabled(): Boolean? =
+@@ -1385,7 +1385,7 @@ actual object PlayerSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         syncKeys.forEach { key ->
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(key))
+         }
+ 
+         payload.decodeSyncBoolean(showLoadingOverlayKey)?.let(::saveShowLoadingOverlay)
 diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt
 index 9dfea14..be146ae 100644
 --- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/ThemeSettingsStorage.ios.kt
@@ -119101,3 +121913,102 @@ index 9dfea14..be146ae 100644
          }
  
          payload.decodeSyncString(selectedThemeKey)?.let(::saveSelectedTheme)
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.ios.kt
+index 53c155c..985fcdd 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamBadgeSettingsStorage.ios.kt
+@@ -67,19 +67,19 @@ actual object StreamBadgeSettingsStorage {
+         loadString(legacyDebridStreamBadgeRulesKey)
+ 
+     actual fun clearLegacyDebridStreamBadgeRules() {
+-        NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(legacyDebridStreamBadgeRulesKey))
++        NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(legacyDebridStreamBadgeRulesKey))
+     }
+ 
+     private fun loadString(key: String): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(key))
+ 
+     private fun saveString(key: String, value: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     private fun loadBoolean(key: String): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val scopedKey = ProfileScopedKey.of(key)
++        val scopedKey = ProfileScopedKey.primary(key)
+         return if (defaults.objectForKey(scopedKey) != null) {
+             defaults.boolForKey(scopedKey)
+         } else {
+@@ -88,7 +88,7 @@ actual object StreamBadgeSettingsStorage {
+     }
+ 
+     private fun saveBoolean(key: String, enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     actual fun exportToSyncPayload(): JsonObject = buildJsonObject {
+@@ -102,7 +102,7 @@ actual object StreamBadgeSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         syncKeys.forEach { key ->
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(key))
+         }
+ 
+         payload.decodeSyncString(streamBadgeRulesKey)?.let(::saveStreamBadgeRules)
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.ios.kt
+index 9ab4ac8..58b8cd3 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsStorage.ios.kt
+@@ -48,17 +48,17 @@ actual object TmdbSettingsStorage {
+     }
+ 
+     actual fun loadApiKey(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(apiKeyKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(apiKeyKey))
+ 
+     actual fun saveApiKey(apiKey: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.of(apiKeyKey))
++        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.primary(apiKeyKey))
+     }
+ 
+     actual fun loadLanguage(): String? =
+-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(languageKey))
++        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.primary(languageKey))
+ 
+     actual fun saveLanguage(language: String) {
+-        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.of(languageKey))
++        NSUserDefaults.standardUserDefaults.setObject(language, forKey = ProfileScopedKey.primary(languageKey))
+     }
+ 
+     actual fun loadUseTrailers(): Boolean? = loadBoolean(useTrailersKey)
+@@ -129,7 +129,7 @@ actual object TmdbSettingsStorage {
+ 
+     private fun loadBoolean(key: String): Boolean? {
+         val defaults = NSUserDefaults.standardUserDefaults
+-        val scopedKey = ProfileScopedKey.of(key)
++        val scopedKey = ProfileScopedKey.primary(key)
+         return if (defaults.objectForKey(scopedKey) != null) {
+             defaults.boolForKey(scopedKey)
+         } else {
+@@ -138,7 +138,7 @@ actual object TmdbSettingsStorage {
+     }
+ 
+     private fun saveBoolean(key: String, enabled: Boolean) {
+-        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(key))
++        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.primary(key))
+     }
+ 
+     actual fun exportToSyncPayload(): JsonObject = buildJsonObject {
+@@ -159,7 +159,7 @@ actual object TmdbSettingsStorage {
+ 
+     actual fun replaceFromSyncPayload(payload: JsonObject) {
+         syncKeys.forEach { key ->
+-            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
++            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.primary(key))
+         }
+ 
+         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
