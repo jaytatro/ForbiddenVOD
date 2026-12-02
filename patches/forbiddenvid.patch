@@ -287,10 +287,19 @@ index 52b648362..728bc191a 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-index 349a4f389..fb5711303 100644
+index 349a4f389..07ac149f9 100644
 --- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
 +++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-@@ -51,6 +51,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
+@@ -34,6 +34,8 @@ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+@@ -51,6 +53,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
  import androidx.compose.material.icons.Icons
  import androidx.compose.material.icons.filled.Explore
  import androidx.compose.material.icons.filled.Home
@@ -299,7 +308,7 @@ index 349a4f389..fb5711303 100644
  import androidx.compose.material.icons.filled.Search
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.CompositionLocalProvider
-@@ -69,6 +71,7 @@ import androidx.compose.runtime.setValue
+@@ -69,6 +73,7 @@ import androidx.compose.runtime.setValue
  import androidx.compose.runtime.withFrameNanos
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
@@ -307,7 +316,7 @@ index 349a4f389..fb5711303 100644
  import androidx.compose.ui.draw.clip
  import androidx.compose.ui.draw.drawWithCache
  import androidx.compose.ui.focus.FocusDirection
-@@ -213,6 +216,8 @@ import dev.chrisbanes.haze.hazeSource
+@@ -213,6 +218,8 @@ import dev.chrisbanes.haze.hazeSource
  import java.util.Locale
  import javax.inject.Inject
  import kotlinx.coroutines.delay
@@ -316,7 +325,7 @@ index 349a4f389..fb5711303 100644
  import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.combine
  import kotlinx.coroutines.flow.map
-@@ -298,6 +303,12 @@ open class MainActivity : ComponentActivity() {
+@@ -298,6 +305,12 @@ open class MainActivity : ComponentActivity() {
      @Inject
      lateinit var profileManager: ProfileManager
  
@@ -329,7 +338,7 @@ index 349a4f389..fb5711303 100644
      @Inject
      lateinit var authManager: AuthManager
  
-@@ -449,14 +460,28 @@ open class MainActivity : ComponentActivity() {
+@@ -449,14 +462,28 @@ open class MainActivity : ComponentActivity() {
                  profiles.firstOrNull { it.id == activeProfileId }
              }
              var profilePinStates by remember { mutableStateOf<Map<Int, Boolean>>(emptyMap()) }
@@ -362,7 +371,7 @@ index 349a4f389..fb5711303 100644
                  }
              }
  
-@@ -465,7 +490,39 @@ open class MainActivity : ComponentActivity() {
+@@ -465,7 +492,39 @@ open class MainActivity : ComponentActivity() {
              }
  
              var profileSwitchedManually by remember { mutableStateOf(false) }
@@ -403,7 +412,7 @@ index 349a4f389..fb5711303 100644
                  hasEverSelectedProfile && !activeProfileHasPin &&
                  !hasSelectedProfileThisSession && !profileSwitchedManually
              if (shouldAutoSelectProfile && !splashTriggered) {
-@@ -745,9 +802,8 @@ open class MainActivity : ComponentActivity() {
+@@ -745,9 +804,8 @@ open class MainActivity : ComponentActivity() {
                      if (!surfaceContentReady) {
                          // Still loading auth state; nothing to show yet.
                      } else if (
@@ -415,7 +424,7 @@ index 349a4f389..fb5711303 100644
                      ) {
                          startupDestination = StartupDestination.Setup
                          AuthQrSignInScreen(
-@@ -793,7 +849,11 @@ open class MainActivity : ComponentActivity() {
+@@ -793,7 +851,11 @@ open class MainActivity : ComponentActivity() {
                      val shouldShowProfileSelection =
                          !hasSelectedProfileThisSession && (profiles.size > 1 || activeProfileHasPin)
  
@@ -428,7 +437,7 @@ index 349a4f389..fb5711303 100644
                          startupDestination = if (splashTriggered) StartupDestination.Loading else StartupDestination.ProfileSelection
                          ProfileSelectionScreen(
                              onProfileClicked = {
-@@ -823,16 +883,15 @@ open class MainActivity : ComponentActivity() {
+@@ -823,16 +885,15 @@ open class MainActivity : ComponentActivity() {
                          )
                      } else {
  
@@ -449,7 +458,7 @@ index 349a4f389..fb5711303 100644
                      val pendingDeepLink by pendingDeepLinkUrl.collectAsState()
  
                      LaunchedEffect(pendingDeepLink) {
-@@ -1055,6 +1114,8 @@ open class MainActivity : ComponentActivity() {
+@@ -1055,6 +1116,8 @@ open class MainActivity : ComponentActivity() {
                              add(Screen.Search.route)
                              add(Screen.Library.route)
                              add(Screen.Settings.route)
@@ -458,7 +467,7 @@ index 349a4f389..fb5711303 100644
                              if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                  add(Screen.Discover.route)
                              }
-@@ -1062,56 +1123,34 @@ open class MainActivity : ComponentActivity() {
+@@ -1062,56 +1125,34 @@ open class MainActivity : ComponentActivity() {
                      }
  
                      val strNavHome = stringResource(R.string.nav_home)
@@ -534,7 +543,7 @@ index 349a4f389..fb5711303 100644
                          }
                      }
                      val selectedDrawerRoute = drawerItems.firstOrNull { item ->
-@@ -1147,11 +1186,12 @@ open class MainActivity : ComponentActivity() {
+@@ -1147,11 +1188,12 @@ open class MainActivity : ComponentActivity() {
                          showBanner = updateState.showBanner && currentRoute?.startsWith("player/") != true
                      )
  
@@ -549,7 +558,7 @@ index 349a4f389..fb5711303 100644
                          onDismissUnknownSources = updateViewModel::dismissUnknownSourcesDialog,
                          onOpenUnknownSources = updateViewModel::openUnknownSourcesSettings,
                          onFeedbackShown = updateViewModel::consumeFeedbackMessage
-@@ -1166,7 +1206,38 @@ open class MainActivity : ComponentActivity() {
+@@ -1166,7 +1208,38 @@ open class MainActivity : ComponentActivity() {
                              focusedSplashTheme = null
                              hasSelectedProfileThisSession = false
                          }
@@ -589,7 +598,7 @@ index 349a4f389..fb5711303 100644
                              CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
                                  if (modernSidebarEnabled) {
                                      ModernSidebarScaffold(
-@@ -1541,13 +1612,21 @@ private fun LegacySidebarScaffold(
+@@ -1541,13 +1614,21 @@ private fun LegacySidebarScaffold(
                      )
  
                      if (isExpanded) {
@@ -612,7 +621,7 @@ index 349a4f389..fb5711303 100644
                                  var isProfileFocused by remember { mutableStateOf(false) }
                                  val profileItemShape = NuvioTheme.shapes.navItem
                                  val profileLeadingInset = NuvioTheme.spacing.lg + NuvioTheme.spacing.xxs
-@@ -1592,13 +1671,6 @@ private fun LegacySidebarScaffold(
+@@ -1592,23 +1673,18 @@ private fun LegacySidebarScaffold(
                                          )
                                      }
                                  }
@@ -626,11 +635,35 @@ index 349a4f389..fb5711303 100644
                              }
                          }
                      }
+ 
++                    // Forbidden Vid: menu items always start below the logo and profile, so they never overlap.
+                     Column(
+                         modifier = Modifier
+-                            .align(Alignment.CenterStart)
+-                            .offset(y = 28.dp)
+-                            .fillMaxWidth(),
+-                        verticalArrangement = Arrangement.spacedBy(10.dp),
++                            .align(Alignment.TopStart)
++                            .padding(top = 134.dp, bottom = 12.dp)
++                            .fillMaxWidth()
++                            .verticalScroll(rememberScrollState()),
++                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                         horizontalAlignment = Alignment.Start
+                     ) {
+                         drawerItems.forEach { item ->
 diff --git a/app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt b/app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt
-index ba1fc44c4..5a51d2a88 100644
+index ba1fc44c4..c42372783 100644
 --- a/app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt
-@@ -114,7 +114,7 @@ internal fun ModernSidebarBlurPanel(
+@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+@@ -114,7 +115,7 @@ internal fun ModernSidebarBlurPanel(
      val borderBase = colors.Border
      val isAmoledBlack = bgElevated == Color.Black
      val panelBackgroundBrush = remember(blurEnabled, isAmoledBlack, bgElevated, bgCard) {
@@ -639,7 +672,7 @@ index ba1fc44c4..5a51d2a88 100644
          val alpha = when {
              blurEnabled -> 0.65f
              isAmoledBlack -> 1f
-@@ -152,11 +152,27 @@ internal fun ModernSidebarBlurPanel(
+@@ -152,11 +153,27 @@ internal fun ModernSidebarBlurPanel(
              )
              .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs)
      ) {
@@ -668,7 +701,7 @@ index ba1fc44c4..5a51d2a88 100644
                  contentAlignment = Alignment.Center
              ) {
                  SidebarProfileItem(
-@@ -172,21 +188,6 @@ internal fun ModernSidebarBlurPanel(
+@@ -172,35 +189,25 @@ internal fun ModernSidebarBlurPanel(
                      modifier = Modifier.fillMaxWidth(0.92f)
                  )
              }
@@ -689,7 +722,41 @@ index ba1fc44c4..5a51d2a88 100644
 -            }
          }
  
-         Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+-        Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
++        Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
+ 
+-        Column(
++        // Forbidden Vid: menu items start under the profile and never overlap it; if a small
++        // screen can't fit them all, the list scrolls instead of spilling over the header.
++        Box(
+             modifier = Modifier
+                 .fillMaxWidth()
+                 .weight(1f),
+-            verticalArrangement = Arrangement.Center,
+-            horizontalAlignment = Alignment.CenterHorizontally
++            contentAlignment = Alignment.TopCenter
+         ) {
+             Column(
+-                modifier = Modifier.offset(y = (-12).dp),
+-                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm - NuvioTheme.spacing.xxs)
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
++                    .padding(vertical = 6.dp),
++                verticalArrangement = Arrangement.spacedBy(6.dp),
++                horizontalAlignment = Alignment.CenterHorizontally
+             ) {
+                 drawerItems.forEachIndexed { index, item ->
+                     key(item.route) {
+@@ -325,7 +332,7 @@ private fun SidebarNavigationItem(
+                     this.selected = selected
+                 }
+                 .fillMaxWidth()
+-                .padding(horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs),
++                .padding(horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, vertical = 7.dp),
+             verticalAlignment = Alignment.CenterVertically
+         ) {
+         Box(
 diff --git a/app/src/main/java/com/nuvio/tv/core/build/FvRelaunchPermission.kt b/app/src/main/java/com/nuvio/tv/core/build/FvRelaunchPermission.kt
 new file mode 100644
 index 000000000..bdb20890c
