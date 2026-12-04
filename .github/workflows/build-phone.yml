@@ -1,0 +1,157 @@
+name: Build Forbidden Vid Phone
+
+on:
+  push:
+    branches: [ main, phone ]
+    paths:
+      - patches/forbiddenvid-phone.patch
+      - scripts/nuvio_phone_backend_props.py
+      - scripts/nuvio_tmdb_candidates.py
+      - .github/workflows/build-phone.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forbiddenvid-phone-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # NuvioMobile source version the Forbidden Vid phone patch is based on (Nuvio mobile 1.0.1).
+  NUVIO_MOBILE_COMMIT: 3cfc311b494f25213f5b95a3afdfa619b83ceb50
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout Forbidden Vid
+        uses: actions/checkout@v4
+        with:
+          path: fv
+
+      - name: Get NuvioMobile source and apply Forbidden Vid phone changes
+        run: |
+          git init -q nuvio
+          cd nuvio
+          git remote add origin https://github.com/NuvioMedia/NuvioMobile.git
+          git fetch -q --depth 1 origin "$NUVIO_MOBILE_COMMIT"
+          git checkout -q FETCH_HEAD
+          git apply --binary --whitespace=nowarn ../fv/patches/forbiddenvid-phone.patch
+          echo "Patch applied: $(git status --short | wc -l) files changed"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules "$AGENT_TOOLSDIRECTORY" || true
+          df -h /
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare local.properties (Nuvio account server + optional TMDB key)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nuvio-apk"
+          gh release download --repo NuvioMedia/NuvioMobile --pattern '*arm64-v8a*.apk' --dir "$RUNNER_TEMP/nuvio-apk" \
+            || gh release download --repo NuvioMedia/NuvioMobile --pattern '*.apk' --dir "$RUNNER_TEMP/nuvio-apk" \
+            || true
+          APK=$(ls "$RUNNER_TEMP"/nuvio-apk/*.apk 2>/dev/null | head -1)
+          if [ -n "$APK" ] && python3 fv/scripts/nuvio_phone_backend_props.py "$APK" > nuvio/local.properties; then
+            echo "Account server read from Nuvio's phone app"
+          else
+            # Same Nuvio account server as the TV app.
+            rm -f "$RUNNER_TEMP"/nuvio-apk/*.apk
+            gh release download --repo NuvioMedia/NuvioTV --pattern '*arm64-v8a*.apk' --dir "$RUNNER_TEMP/nuvio-apk" \
+              || gh release download --repo NuvioMedia/NuvioTV --pattern '*.apk' --dir "$RUNNER_TEMP/nuvio-apk"
+            APK=$(ls "$RUNNER_TEMP"/nuvio-apk/*.apk | head -1)
+            python3 fv/scripts/nuvio_backend_props.py "$APK" | grep '^NUVIO_SUPABASE' > nuvio/local.properties
+            echo "Account server read from Nuvio's TV app"
+          fi
+          # TMDB key for kids ratings: your own secret if set, otherwise the one inside Nuvio's app.
+          if [ -z "$TMDB_API_KEY" ]; then
+            for k in $(python3 fv/scripts/nuvio_tmdb_candidates.py "$APK"); do
+              echo "::add-mask::$k"
+              code=$(curl -s -o /dev/null -w "%{http_code}" "https://api.themoviedb.org/3/configuration?api_key=$k")
+              if [ "$code" = "200" ]; then TMDB_API_KEY="$k"; break; fi
+            done
+          fi
+          if [ -n "$TMDB_API_KEY" ]; then
+            echo "TMDB key found - kids ratings enabled"
+          else
+            echo "::warning::No working TMDB key found - kids profiles will be empty."
+          fi
+          echo "TMDB_API_KEY=${TMDB_API_KEY}" >> nuvio/local.properties
+          # Same permanent signing key as the TV app, so each build installs over the last one.
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$GITHUB_WORKSPACE/fv/signing/forbiddenvid.jks"
+            echo "NUVIO_RELEASE_KEY_ALIAS=forbiddenvid"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=forbiddenvid-5e7f6ab2a198bca6"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=forbiddenvid-5e7f6ab2a198bca6"
+          } >> nuvio/local.properties
+
+      - name: Build APK
+        working-directory: nuvio
+        env:
+          FV_BUILD: ${{ github.run_number }}
+        run: |
+          # The stock settings ask for a 12 GB Gradle daemon plus an 8 GB Kotlin daemon, more than a
+          # 16 GB runner has. Compile Kotlin inside one 10 GB Gradle process instead.
+          ( while sleep 120; do echo "::group::memory $(date -u +%H:%M:%S)"; free -m; echo "::endgroup::"; done ) &
+          timeout 100m ./gradlew :androidApp:assembleFullRelease \
+            -Pnuvio.android.distribution=full \
+            -Dorg.gradle.jvmargs="-Xmx10g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=2048m" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --no-daemon --console=plain --stacktrace
+
+      - name: Collect APKs
+        run: |
+          mkdir out
+          OUT=nuvio/androidApp/build/outputs/apk/full/release
+          ls -la "$OUT"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f=$(ls "$OUT"/*"$abi"*-release.apk 2>/dev/null | head -1)
+            [ -n "$f" ] && cp "$f" "out/ForbiddenVid-Phone-$abi.apk"
+          done
+          ls -la out
+
+      - name: Check APK (name, package, version, signing key)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=out/ForbiddenVid-Phone-arm64-v8a.apk
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|application-icon-480|launchable-activity)"
+          PHONE_CERT=$("$BT/apksigner" verify --print-certs "$APK" | grep "SHA-256 digest" | head -1)
+          echo "Phone: $PHONE_CERT"
+          mkdir -p "$RUNNER_TEMP/tv"
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern 'ForbiddenVid-arm64-v8a.apk' --dir "$RUNNER_TEMP/tv"; then
+            TV_CERT=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/tv/ForbiddenVid-arm64-v8a.apk" | grep "SHA-256 digest" | head -1)
+            echo "TV:    $TV_CERT"
+            [ "$PHONE_CERT" = "$TV_CERT" ] && echo "Same signing key as the TV app"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForbiddenVid-Phone
+          path: out/*.apk
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: phone-v1.0.${{ github.run_number }}
+          name: Forbidden Vid Phone 1.0.${{ github.run_number }}
+          make_latest: false
+          body: |
+            Forbidden Vid for Android phones and tablets.
+            Most phones: ForbiddenVid-Phone-arm64-v8a.apk. Older 32-bit phones: ForbiddenVid-Phone-armeabi-v7a.apk.
+          files: out/*.apk
